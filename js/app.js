@@ -1898,6 +1898,13 @@ async function renderBargains() {
 /** How Bargains are ordered: "best" (must-buys, then the most copies beaten) or "discount". */
 const bargainSort = () => (prefs.get("bargainSort", "best") === "discount" ? "discount" : "best");
 
+/**
+ * Can these bargains be sorted by discount? Only if some say how much less they are than the next
+ * cheapest copy: webshop copies (see discount() in price.js). Discogs doesn't tell apps what the next
+ * copy costs when a Discogs shop's copy is the cheapest, so their order wouldn't change.
+ */
+const discountKnown = (cheapest) => cheapest.some((x) => x.v.saving != null);
+
 /** What's been found among the records checked so far. */
 function bargainsFound() {
   const below = [];
@@ -1981,7 +1988,7 @@ function drawBargains(force = false) {
   const head = html`
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
-    ${below.length + cheapest.length ? html`<div class="sortbar">
+    ${discountKnown(cheapest) ? html`<div class="sortbar">
       <label for="bz-sort" class="muted small">Sort by</label>
       <select id="bz-sort" data-bz-sort class="${bargainSort() !== "best" ? "on" : ""}">
         <option value="best" ${bargainSort() === "best" ? html`selected` : ""}>Best first</option>
@@ -2040,9 +2047,9 @@ function drawBargains(force = false) {
     </section>` : ""}
     ${cheapest.length ? html`<section class="results">
       <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
-      <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.
-        Shops' own webshops don't list the condition of second-hand records: those say so.${
-        bargainSort() === "discount" ? html` Biggest discount on the next cheapest copy first. That's only known for shops' own webshops:
+      <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.${
+        cheapest.some((x) => ungraded(x.l)) ? " Shops' own webshops don't list the condition of second-hand records: those say so." : ""}${
+        bargainSort() === "discount" && discountKnown(cheapest) ? html` Biggest discount on the next cheapest copy first. That's only known for shops' own webshops:
           when a Discogs shop's copy is the cheapest, Discogs doesn't tell apps what the next one costs, so those come after.` : ""}</p>
       ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
