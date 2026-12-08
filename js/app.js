@@ -8,7 +8,7 @@ import {
   FORMATS, formatKind, inFormat, cleanTitle,
 } from "./match.js";
 import {
-  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE,
+  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
 
@@ -87,8 +87,15 @@ const TAG_ICON = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="
 
 /** "Very Good Plus (VG+)" -> "VG+" */
 function grade(c) {
+  if (/^New\b/.test(c || "")) return "New"; // webshops' new records (graded Mint, as on Discogs)
   const m = /\(([^)]+)\)/.exec(c || "");
   return m ? m[1] : c || "";
+}
+
+/** "Record VG+ · Sleeve VG" for a Discogs copy; a webshop's copy just says "New" or "Second hand, not graded". */
+function conditionOf(l) {
+  if (l.offDiscogs) return /^New\b/.test(l.condition || "") ? "New" : "Second hand, not graded";
+  return `Record ${grade(l.condition)}${l.sleeve ? ` · Sleeve ${grade(l.sleeve)}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -576,8 +583,17 @@ async function findLink(shop, signal) {
   }
 }
 
+/** Where a seller's stock is: its Discogs seller page, or its webshop. */
+const sellerUrl = (u) => (u.webshop ? safeUrl(u.uri) : `https://www.discogs.com/seller/${encodeURIComponent(u.username)}/profile`);
+/** "1,758 for sale", "about 1,760 for sale" (a webshop not read yet only says how many pages it has). */
+const forSale = (u) => `${u.approx ? "about " : ""}${num(u.num_for_sale)} for sale`;
+
 function sellerLine(u) {
-  if (u.error) return html`<li><b>${u.username}</b> <span class="muted">${u.error}</span></li>`;
+  if (u.error) return html`<li><b>${dg.isWebshop(u.username) ? siteDomain(u.username.slice(3)) : u.username}</b> <span class="muted">${u.error}</span></li>`;
+  if (u.webshop) {
+    return html`<li><a href="${sellerUrl(u)}" target="_blank" rel="noopener"><b>${u.name || siteDomain(u.uri)}</b></a>
+      <span class="muted">Their webshop · ${forSale(u)}</span></li>`;
+  }
   const rating = u.seller_rating != null && u.seller_num_ratings ? html` · ${u.seller_rating}% positive` : "";
   return html`<li><a href="https://www.discogs.com/seller/${encodeURIComponent(u.username)}/profile" target="_blank" rel="noopener"><b>${u.username}</b></a>
     <span class="muted">${num(u.num_for_sale)} for sale${rating}${u.location ? html` · ${u.location}` : ""}</span></li>`;
@@ -593,30 +609,31 @@ function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
       ${site ? html`${shop.address || dist ? " · " : ""}<a href="${site}" target="_blank" rel="noopener">${siteDomain(shop.website)}</a>` : ""}</p>`;
   const linkForm = html`
     <form class="row" data-form="link">
-      <input name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Their Discogs link or shop name" required>
+      <input name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Their Discogs or webshop link" required>
       <button type="submit">Link</button>
     </form>
-    <p class="muted small">On discogs.com, open the shop's seller page and copy its address, e.g. discogs.com/seller/<i>name</i>.</p>`;
+    <p class="muted small">On discogs.com, open the shop's seller page and copy its address, e.g. discogs.com/seller/<i>name</i>.
+      Or paste their webshop's address, if it runs on Common Ground (its pages say so at the bottom).</p>`;
   let body;
   if (state === "linked") {
     body = html`
       <ul class="sellers">${info.length ? info.map(sellerLine) : shops.linksFor(shop).map((u) => html`<li><b>${u}</b></li>`)}</ul>
       <a class="primary big wide" href="#/results/${encodeURIComponent(shop.key)}">Check my playlists</a>
-      <details class="change"><summary>Wrong Discogs shop?</summary>${linkForm}
+      <details class="change"><summary>Wrong shop?</summary>${linkForm}
         <button class="link" data-act="unlink" type="button">Unlink this shop</button></details>`;
   } else if (state === "searching") {
-    body = html`<p class="searching"><span class="spinner"></span> Looking for this shop on Discogs…</p>`;
+    body = html`<p class="searching"><span class="spinner"></span> Looking for this shop's stock online…</p>`;
   } else if (state === "ask") {
-    body = html`<p><b>Is this their Discogs shop?</b></p>
+    body = html`<p><b>Is this their ${candidates.every((u) => u.webshop) ? "webshop" : candidates.some((u) => u.webshop) ? "shop online" : "Discogs shop"}?</b></p>
       <ul class="candidates">${candidates.map((u) => html`<li>
         ${safeUrl(u.avatar_url) ? html`<img src="${safeUrl(u.avatar_url)}" alt="" loading="lazy">` : ""}
-        <div><a href="https://www.discogs.com/seller/${encodeURIComponent(u.username)}/profile" target="_blank" rel="noopener"><b>${u.username}</b></a>
-          <div class="muted small">${[u.location, `${num(u.num_for_sale)} for sale`, siteDomain(u.home_page)].filter(Boolean).join(" · ")}</div></div>
+        <div><a href="${sellerUrl(u)}" target="_blank" rel="noopener"><b>${u.webshop ? u.name || siteDomain(u.uri) : u.username}</b></a>
+          <div class="muted small">${[u.webshop ? "Webshop" : u.location, forSale(u), siteDomain(u.home_page)].filter(Boolean).join(" · ")}</div></div>
         <div class="yn"><button class="primary" data-act="yes" data-user="${u.username}" type="button">Yes</button>
           <button data-act="no" data-user="${u.username}" type="button">No</button></div></li>`)}</ul>
       <details class="change"><summary>It's a different account</summary>${linkForm}</details>`;
   } else {
-    body = html`<p>${error || "Couldn't find this shop on Discogs automatically."}</p>${linkForm}`;
+    body = html`<p>${error || "Couldn't find this shop's stock online automatically."}</p>${linkForm}`;
   }
   render($("#sheet"), html`${head}${body}`);
 }
@@ -649,7 +666,27 @@ $("#sheet").addEventListener("submit", async (e) => {
   if (e.target.dataset.form !== "link" || !sheetShop) return;
   e.preventDefault();
   const shop = sheetShop;
-  const name = parseDiscogsShop(e.target.elements.link.value);
+  const text = e.target.elements.link.value.trim();
+  // A link to anywhere but Discogs: maybe the shop's Common Ground webshop.
+  if (/^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]|$)/i.test(text) && !/discogs\.com/i.test(text)) {
+    if (!dg.canReadWebshop(text) && /[/:]/.test(text)) {
+      toast("Crate Finder can read webshops at common-ground.io addresses. One on a shop's own domain needs adding to the app first.", 6000);
+      return;
+    }
+    const u = await dg.findWebshop(text, { quick: false });
+    if (u) {
+      if (!u.num_for_sale) toast(`${u.name || "Their webshop"} has nothing for sale right now.`);
+      shops.setLinks(shop, [u.username]);
+      drawShops();
+      renderSheet(shop, { state: "linked", info: [u] });
+      return;
+    }
+    if (/[/:]/.test(text)) { // a Discogs username can have a dot in it, but not these
+      toast("That isn't a Discogs link or a Common Ground webshop (or it can't be reached right now).");
+      return;
+    }
+  }
+  const name = parseDiscogsShop(text);
   if (!name) {
     toast("That doesn't look like a Discogs link or username.");
     return;
@@ -751,6 +788,19 @@ async function openResults(key) {
  * cheapest copy of each on Discogs (one request each, saved for a day).
  */
 async function checkPrices(r) {
+  // A webshop's catalogue says the Discogs release of only some records: look up the rest (once each).
+  const unknown = summarize(r.acc).records.map((m) => m.listing).filter((l) => !l.releaseId && l.price && dg.isWebshop(l.seller));
+  r.priceCheck = { done: 0, total: unknown.length };
+  for (const l of unknown) {
+    if (run !== r) return;
+    try {
+      l.releaseId = await dg.releaseOf(l, { signal: r.ctrl.signal });
+    } catch (err) {
+      if (err.name === "AbortError") return;
+    }
+    r.priceCheck.done += 1;
+    scheduleRender(r);
+  }
   const todo = new Map(); // release -> currency
   for (const m of summarize(r.acc).records) {
     const l = m.listing;
@@ -911,8 +961,15 @@ function dealText(l, stats) {
   if (stats === undefined) return html`<span class="muted">Checking Discogs…</span>`;
   if (stats === null) return html`<span class="muted">Couldn't check Discogs just now.</span>`;
   const v = priceVerdict(l.price, stats, l.condition);
-  if (!v) return html`<span class="muted">No other copies for sale on Discogs.</span>`;
+  if (!v) return html`<span class="muted">No ${l.offDiscogs ? "" : "other "}copies for sale on Discogs.</span>`;
   const n = v.forSale > 1 ? `${num(v.forSale)} for sale` : "";
+  if (v.level === "good" && l.offDiscogs) {
+    // A webshop copy isn't on Discogs, so its cheapest copy is someone else's: say how much less this is.
+    const { saving } = discount(l, stats);
+    const less = saving >= 0.01 ? `${Math.round(saving * 100)}% less than` : "the same as";
+    return html`<b class="deal good">Good price</b> · ${less} the cheapest ${v.forSale > 1 ? `of ${n}` : "copy for sale"} on Discogs,
+      ${price(v.lowest)} plus postage, in any condition`;
+  }
   if (v.level === "good") {
     return html`<b class="deal good">Good price</b> · ${v.forSale > 1 ? `the cheapest of ${n} on Discogs` : "the only copy for sale on Discogs"}`;
   }
@@ -948,7 +1005,7 @@ function stockTotals(r) {
     if (!p) { done = false; continue; }
     loaded += p.loaded;
     total += p.total || 0;
-    visible += Math.min(p.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+    visible += dg.visibleTotal(u, p.total);
     done = done && p.done;
     if (p.cachedAt) cachedAt = Math.min(cachedAt, p.cachedAt);
   }
@@ -1106,7 +1163,8 @@ function renderResults(r, force = false) {
 
   const sellerInfo = r.users.map((u) => {
     const s = r.sellers.get(u);
-    return s ? `${u} · ${num(s.num_for_sale)} for sale` : u;
+    if (!s) return dg.isWebshop(u) ? `${siteDomain(u.slice(3))} webshop` : u;
+    return s.webshop ? `${s.name || siteDomain(s.uri)} webshop · ${forSale(s)}` : `${u} · ${forSale(s)}`;
   }).join(" + ");
 
   // Sorting. Copies of one release are always cheapest first; the chosen sort orders the rows.
@@ -1372,11 +1430,13 @@ function showListing(l, r, copies = [], online = null) {
   const key = `${l.seller}:${l.id}`;
   const target = r.playTargets?.get(key) || r.target || null;
   cardTarget = target ? { key, target } : null;
+  const webshop = dg.isWebshop(l.seller);
+  const checkable = !!(l.price && r.prices && (l.releaseId || webshop));
   const modal = $("#modal");
   const notes = l.comments ? html`<p class="notes">“${l.comments}”</p>` : "";
   const others = copies.length > 1 ? html`<h3>${copies.length} copies in this shop</h3>
     <ul class="copies">${copies.map((c) => html`<li><a href="${safeUrl(c.uri)}" target="_blank" rel="noopener">
-      <b>${price(c.price)}</b> <span>Record ${grade(c.condition)}${c.sleeve ? ` · Sleeve ${grade(c.sleeve)}` : ""}</span>
+      <b>${price(c.price)}</b> <span>${conditionOf(c)}</span>
       <span class="muted">#${c.id}</span></a></li>`)}</ul>` : "";
   render(modal, html`<div class="dialog" role="dialog" aria-modal="true" aria-label="${l.artist} – ${l.title}">
     <button class="close" data-act="close" type="button" aria-label="Close">×</button>
@@ -1388,29 +1448,39 @@ function showListing(l, r, copies = [], online = null) {
       ${l.label ? html`<dt>Label</dt><dd>${l.label}</dd>` : ""}
       ${l.catno && l.catno !== "none" ? html`<dt>Cat. no.</dt><dd class="big">${l.catno}</dd>` : ""}
       <dt>Format</dt><dd>${l.format}${l.year ? ` · ${l.year}` : ""}</dd>
-      <dt>Condition</dt><dd>Record ${grade(l.condition)}${l.sleeve ? ` · Sleeve ${grade(l.sleeve)}` : ""}</dd>
+      <dt>Condition</dt><dd>${conditionOf(l)}</dd>
       <dt>Price</dt><dd class="big">${price(l.price)}</dd>
       ${online ? html`<dt>Online</dt><dd>${online}</dd>`
-        : l.releaseId && l.price && r.prices ? html`<dt>Online</dt><dd id="deal" data-for="${l.seller}:${l.id}">${dealText(l, r.prices.get(l.releaseId))}</dd>` : ""}
+        : checkable ? html`<dt>Online</dt><dd id="deal" data-for="${l.seller}:${l.id}">${dealText(l, l.releaseId ? r.prices.get(l.releaseId) : undefined)}</dd>` : ""}
       ${r.shopName ? html`<dt>Shop</dt><dd>${r.shopName}</dd>` : ""}
-      <dt>Discogs item</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${l.seller}` : ""}</dd>
+      <dt>${webshop ? "Webshop item" : "Discogs item"}</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${webshop ? siteDomain(l.uri) : l.seller}` : ""}</dd>
     </dl>
     ${notes}
     ${others}
     ${target ? html`<button type="button" class="wide play-btn" data-spotify="${key}">▶ Full song on Spotify</button>` : ""}
-    <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
+    <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">${webshop ? "Open in their webshop" : "Open on Discogs"}</a>
   </div>`);
   modal.hidden = false;
-  if (!online && r.prices && l.releaseId && l.price && !r.prices.has(l.releaseId)) {
-    dg.priceStats(l.releaseId, l.price.currency, { signal: r.ctrl.signal, priority: true })
-      .then((stats) => stats, (err) => (err.name === "AbortError" ? undefined : null))
-      .then((stats) => {
-        if (stats === undefined) return;
-        r.prices.set(l.releaseId, stats);
-        const dd = $("#deal");
-        if (dd?.dataset.for === `${l.seller}:${l.id}` && !modal.hidden) render(dd, dealText(l, stats));
-        scheduleRender(r);
-      });
+  if (!online && checkable && !(l.releaseId && r.prices.has(l.releaseId))) {
+    const signal = r.ctrl?.signal;
+    const show = (text) => {
+      const dd = $("#deal");
+      if (dd?.dataset.for === `${l.seller}:${l.id}` && !modal.hidden) render(dd, text);
+    };
+    (async () => {
+      // A webshop record's Discogs release may need looking up on its own page first.
+      if (!l.releaseId) l.releaseId = await dg.releaseOf(l, { signal });
+      if (!l.releaseId) return show(html`<span class="muted">Not on Discogs, so there's no price to compare.</span>`);
+      if (r.prices.has(l.releaseId)) return show(dealText(l, r.prices.get(l.releaseId)));
+      const stats = await dg.priceStats(l.releaseId, l.price.currency, { signal, priority: true });
+      r.prices.set(l.releaseId, stats);
+      show(dealText(l, stats));
+      if (r.ctrl) scheduleRender(r);
+    })().catch((err) => {
+      if (err.name === "AbortError") return;
+      if (l.releaseId) r.prices.set(l.releaseId, null);
+      show(dealText(l, null));
+    });
   }
 }
 
@@ -1606,9 +1676,9 @@ async function checkAllShops() {
         onProgress: (p) => {
           progress.set(u, p);
           let loaded = 0, total = 0;
-          for (const q of progress.values()) {
+          for (const [s, q] of progress) {
             loaded += q.loaded;
-            total += Math.min(q.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+            total += dg.visibleTotal(s, q.total);
           }
           c.pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
           if (shopCheck === c) drawMyShops();
@@ -1668,7 +1738,7 @@ const KEEP_MS = 7 * dg.DAY_MS; // how long a checked price is good for (bargains
 const FRESH_MS = 1800; // how long a bargain just found glows (the "found" animation in app.css)
 const bz = {
   scope: "", shops: [], missing: [], present: new Set(),
-  pool: [], seen: new Set(), // the stock read so far: [{l, shop}], and which listings are in it
+  pool: [], seen: new Map(), // the stock read so far: [{l, shop}], and which listings are in it (key -> item)
   groups: [], groupMap: new Map(), // records worth a price check, one per release and currency
   market: new Map(), byKey: new Map(), shown: new Map(), head: "", list: "", ready: Promise.resolve(), // shown: key -> when first drawn
 };
@@ -1688,12 +1758,19 @@ function poolAdd(items, group = true) {
   const fresh = [];
   for (const item of items) {
     const k = `${item.l.seller}:${item.l.id}`;
-    if (bz.seen.has(k)) continue;
-    bz.seen.add(k);
-    bz.pool.push(item);
-    fresh.push(item);
-    if (huntScore(item.l, CHEAPEST_GRADES)) {
-      const { kind, size } = formatKind(item.l.format);
+    let it = bz.seen.get(k);
+    if (it) {
+      // A webshop record read before its Discogs release was looked up: now it can be checked.
+      if (it.l.releaseId || !item.l.releaseId) continue;
+      it.l = item.l;
+    } else {
+      it = item;
+      bz.seen.set(k, it);
+      bz.pool.push(it);
+    }
+    fresh.push(it);
+    if (huntScore(it.l, CHEAPEST_GRADES)) {
+      const { kind, size } = formatKind(it.l.format);
       bz.present.add(kind);
       if (size) bz.present.add(size);
     }
@@ -1705,7 +1782,7 @@ function poolAdd(items, group = true) {
 /** The saved stock of the shops in scope, with wantlist counts (older saved stock doesn't count). No requests. */
 async function loadPool() {
   const list = bargainShops(bz.scope);
-  Object.assign(bz, { shops: list, missing: [], present: new Set(), pool: [], seen: new Set() });
+  Object.assign(bz, { shops: list, missing: [], present: new Set(), pool: [], seen: new Map() });
   for (const shop of list) {
     const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
     const good = invs.filter((inv) => inv?.listings && (inv.v || 1) >= 2);
@@ -1723,7 +1800,7 @@ function groupAdd(items) {
     const k = `${l.releaseId}:${l.price.currency}`;
     let g = bz.groupMap.get(k);
     if (!g) {
-      g = { k, id: l.releaseId, cur: l.price.currency, items: [], day: Infinity, want: l.want || 0, cost: Infinity };
+      g = { k, id: l.releaseId, cur: l.price.currency, items: [], day: Infinity, want: l.want || 0, cost: Infinity, graded: false };
       bz.groupMap.set(k, g);
       bz.groups.push(g);
     }
@@ -1732,11 +1809,15 @@ function groupAdd(items) {
     const listed = Date.parse(l.posted || "");
     g.day = Math.min(g.day, listed > 0 ? Math.floor(listed / dg.DAY_MS) : Infinity);
     g.cost = Math.min(g.cost, l.price.value / (POSTAGE[l.price.currency] ?? 10));
+    g.graded ||= !ungraded(l);
   }
 }
 
-/** The order to check records in: listed longest ago, then most wanted, then cheapest. */
-const huntOrder = (a, b) => a.day - b.day || b.want - a.want || a.cost - b.cost;
+/**
+ * The order to check records in: listed longest ago, then copies whose condition is known (webshops
+ * don't grade second-hand records), then most wanted, then cheapest.
+ */
+const huntOrder = (a, b) => a.day - b.day || b.graded - a.graded || b.want - a.want || a.cost - b.cost;
 
 /** All the records worth a price check, in the order to check them. */
 function rankPool() {
@@ -1786,6 +1867,7 @@ async function refreshBargains() {
     const markets = await dg.cachedMarkets(part.map((g) => [g.id, g.cur]), KEEP_MS);
     part.forEach((g, j) => bz.market.set(g.k, markets[j]));
   }
+  await savedCounts();
   drawBargains(true);
 }
 
@@ -1813,6 +1895,9 @@ async function renderBargains() {
   await bz.ready;
 }
 
+/** How Bargains are ordered: "best" (must-buys, then the most copies beaten) or "discount". */
+const bargainSort = () => (prefs.get("bargainSort", "best") === "discount" ? "discount" : "best");
+
 /** What's been found among the records checked so far. */
 function bargainsFound() {
   const below = [];
@@ -1828,9 +1913,11 @@ function bargainsFound() {
       if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v, at });
     }
   }
-  // Must-buys first.
+  // Must-buys first. Or the biggest discount on the next cheapest copy first, where that's known
+  // (webshop copies: see discount() in price.js), then the rest.
   below.sort((a, b) => b.v.must - a.v.must || b.v.saving - a.v.saving);
-  cheapest.sort((a, b) => b.v.must - a.v.must || b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l));
+  const best = (a, b) => b.v.must - a.v.must || b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l);
+  cheapest.sort(bargainSort() === "discount" ? (a, b) => (b.v.saving ?? -1) - (a.v.saving ?? -1) || best(a, b) : best);
   const must = below.filter((x) => x.v.must).length + cheapest.filter((x) => x.v.must).length;
   return { below, cheapest, checked, must };
 }
@@ -1843,11 +1930,13 @@ function bargainRow(item, showShop, fresh = false) {
   const { l, shop, v, at } = item;
   const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
-  const must = v.must ? html`<b>Must buy</b> · ` : "";
+  const must = v.must ? html`<b>Must buy</b> · ` : ungraded(l) ? html`<i>Condition not listed</i> · ` : "";
+  const less = v.saving >= 0.01 ? `${Math.round(v.saving * 100)}% less` : "";
   const why = v.kind === "below"
     ? html`<span class="why">${must}Usually ${about(v.worth)}${checkedNote(at)}${where}</span>`
-    : html`<span class="why">${must}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
-  const tag = html`<small class="deal good">${v.kind === "below" ? `${Math.round(v.saving * 100)}% less` : "cheapest"}</small>`;
+    : v.next ? html`<span class="why">${must}Next cheapest ${about(v.next)} on Discogs, of ${num(v.forSale - 1)}${checkedNote(at)}${where}</span>`
+      : html`<span class="why">${must}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
+  const tag = html`<small class="deal good">${less || "cheapest"}</small>`;
   const cls = [fresh && "fresh", v.must && "must"].filter(Boolean).join(" ");
   return cls ? html`<div class="${cls}">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
 }
@@ -1860,8 +1949,16 @@ function bargainText({ l, v, at }) {
     return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Bargain"}</b> · a ${name} copy usually goes for
       about ${about(v.worth)} on Discogs (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.${when}`;
   }
+  const wanted = v.must ? ` ${num(l.want)} people want it on Discogs and ${num(l.have || 0)} have it, so copies sell.` : "";
+  if (v.next) {
+    // A webshop copy: Discogs' cheapest is someone else's, so what the next cheapest costs is known.
+    return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheaper than Discogs"}</b> · cheaper than all
+      ${num(v.forSale - 1)} copies for sale on Discogs, in any condition: the cheapest there is ${price(v.next)} plus postage${v.saving >= 0.01 ? `, so this one's ${Math.round(v.saving * 100)}% less` : ""}.
+      ${ungraded(l) ? "It's second hand, and the webshop doesn't list its condition: look it over, it could be worn."
+        : `And it's ${l.condition.startsWith("New") ? "new" : name}.`}${wanted}${when}`;
+  }
   return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheapest on Discogs"}</b> · cheaper than the other
-    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${v.must ? ` ${num(l.want)} people want it on Discogs and ${num(l.have || 0)} have it, so copies sell.` : ""}
+    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${wanted}
     Discogs doesn't tell apps what the others cost.${when}`;
 }
 
@@ -1884,6 +1981,13 @@ function drawBargains(force = false) {
   const head = html`
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
+    ${below.length + cheapest.length ? html`<div class="sortbar">
+      <label for="bz-sort" class="muted small">Sort by</label>
+      <select id="bz-sort" data-bz-sort class="${bargainSort() !== "best" ? "on" : ""}">
+        <option value="best" ${bargainSort() === "best" ? html`selected` : ""}>Best first</option>
+        <option value="discount" ${bargainSort() === "discount" ? html`selected` : ""}>Biggest discount</option>
+      </select>
+    </div>` : ""}
     ${bz.present.size > 1 ? html`<div class="sortbar">
       <label for="bz-format" class="muted small">Format</label>
       <select id="bz-format" data-format class="${format !== "all" ? "on" : ""}">${formatChoices(bz.present, format).map(([k, name]) =>
@@ -1897,12 +2001,13 @@ function drawBargains(force = false) {
   let status;
   let bar = null; // a hunt's progress, 0..1
   if (h) {
-    const reading = h.reading ? ` · reading ${h.reading.name}'s stock, ${h.pct}%${h.nShops > 1 ? ` (shop ${h.readIdx + 1} of ${h.nShops})` : ""}` : "";
+    const reading = h.reading ? ` · reading the stock at ${h.reading.name}, ${h.pct}%${h.nShops > 1 ? ` (shop ${h.readIdx + 1} of ${h.nShops})` : ""}`
+      : h.lookup ? ` · matching second-hand records at ${h.lookup.name} to Discogs, ${num(h.lookup.done)} of ${num(h.lookup.total)}` : "";
     const until = Math.max(dg.limiter.blockedUntil, h.waiting?.until || 0);
     const secs = Math.ceil((until - Date.now()) / 1000);
     const now = h.waiting?.why === "offline" ? `No connection · trying again ${navigator.onLine ? "now" : `in ${secs} s`}`
       : secs > 1 ? `Discogs asked for a pause · carrying on in ${secs} s`
-        : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
+        : h.current ? `Checking “${h.current.title}”` : h.reading || h.lookup ? "Reading the stock" : "Finishing";
     const left = h.stockDone && unchecked ? ` · ${huntTime(unchecked)} to go` : "";
     status = `${now}… ${plural(found, "bargain")} so far${must ? ` (${num(must)} must-buy)` : ""} · ${num(checked)} of ${num(bz.groups.length)} checked${left}${reading}.`
       + " It carries on while you use the rest of the app.";
@@ -1935,7 +2040,10 @@ function drawBargains(force = false) {
     </section>` : ""}
     ${cheapest.length ? html`<section class="results">
       <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
-      <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.</p>
+      <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.
+        Shops' own webshops don't list the condition of second-hand records: those say so.${
+        bargainSort() === "discount" ? html` Biggest discount on the next cheapest copy first. That's only known for shops' own webshops:
+          when a Discogs shop's copy is the cheapest, Discogs doesn't tell apps what the next one costs, so those come after.` : ""}</p>
       ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
     ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting. Bargains show up here as they're found.</p>`
@@ -2039,9 +2147,9 @@ async function readStock(h) {
           onProgress: (p) => {
             progress.set(u, p);
             let loaded = 0, total = 0;
-            for (const q of progress.values()) {
+            for (const [s, q] of progress) {
               loaded += q.loaded;
-              total += Math.min(q.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+              total += dg.visibleTotal(s, q.total);
             }
             h.pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
             drawBargains();
@@ -2066,12 +2174,60 @@ async function readStock(h) {
         break;
       }
     }
+    h.reading = null;
+    // Webshops' second-hand records: each one's Discogs release is on its own page (hundreds of pages
+    // for a big shop), so they're looked up last, once every shop's stock is in. Once per record.
+    for (const shop of list) {
+      for (const u of shops.linksFor(shop).filter(dg.isWebshop)) {
+        if (hunt !== h) return;
+        try {
+          await dg.lookUpSecondHand(u, {
+            signal: h.ctrl.signal,
+            low: huntAway,
+            onBatch: (batch) => {
+              if (hunt === h && poolAdd(batch.map((l) => ({ l, shop })))) huntNudge(h);
+            },
+            onProgress: (done, total) => {
+              h.lookup = total && done < total ? { name: shop.name, done, total } : null;
+              drawBargains();
+            },
+          });
+        } catch (err) {
+          if (err.name === "AbortError") return; // otherwise the next hunt tries again
+        } finally {
+          h.lookup = null;
+        }
+      }
+    }
   } finally {
     h.reading = null;
+    h.lookup = null;
     h.stockDone = true;
     huntNudge(h);
     drawBargains();
   }
+}
+
+/**
+ * Webshop records don't come with Discogs' wantlist counts, and a bargain needs them to be a
+ * must-buy: ask Discogs for them (only for bargains, so it's a few). Saved for a week.
+ */
+async function addCounts(g, opts) {
+  const m = bz.market.get(g.k);
+  const need = g.items.filter((item) => item.l.want == null && item.l.offDiscogs && !ungraded(item.l) && bargainVerdict(item.l, m));
+  if (!need.length) return;
+  const c = await dg.releaseCounts(g.id, opts);
+  for (const item of need) item.l = { ...item.l, want: c.want, have: c.have };
+}
+
+/** The wantlist counts already saved for webshop records (no requests). */
+async function savedCounts() {
+  const groups = bz.groups.filter((g) => g.items.some((item) => item.l.want == null && item.l.offDiscogs));
+  const counts = await dg.cachedCounts(groups.map((g) => g.id));
+  groups.forEach((g, i) => {
+    const c = counts[i];
+    if (c) for (const item of g.items) if (item.l.want == null) item.l = { ...item.l, want: c.want, have: c.have };
+  });
 }
 
 async function huntPrices(h) {
@@ -2081,6 +2237,8 @@ async function huntPrices(h) {
       const g = stale || bestUnchecked();
       if (!g) {
         if (h.stockDone) break;
+        h.current = null; // nothing being checked: the status says what's being read
+        drawBargains();
         await new Promise((resolve) => { h.wake = resolve; }); // until more stock comes in
         continue;
       }
@@ -2089,6 +2247,7 @@ async function huntPrices(h) {
       try {
         const maxAge = stale ? dg.DAY_MS : KEEP_MS;
         bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: huntPriority, maxAge }));
+        await addCounts(g, { signal: h.ctrl.signal, priority: huntPriority });
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401) {
@@ -2183,6 +2342,11 @@ $("#view-bargains").addEventListener("click", (e) => {
 });
 
 $("#view-bargains").addEventListener("change", (e) => {
+  if (e.target.matches("[data-bz-sort]")) {
+    prefs.set("bargainSort", e.target.value);
+    drawBargains(true);
+    return;
+  }
   if (!e.target.matches("[data-format]")) return;
   prefs.set("format", e.target.value);
   refreshBargains();

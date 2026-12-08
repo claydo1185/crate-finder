@@ -14,9 +14,10 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
 
 1. **Map.** Record shops come from OpenStreetMap. Shops whose Discogs shop is known show as a record
    with their name.
-2. **Tap a shop.** The app finds its Discogs shop, by looking for a link on the shop's website and
-   checking likely usernames. If it isn't sure, it asks you ("Is this them?"). You can also paste a
-   Discogs seller link yourself.
+2. **Tap a shop.** The app finds its stock online: its Discogs shop, or its own webshop if that runs on
+   Common Ground (see *Shops' own webshops* below). It looks for a link on the shop's website and checks
+   likely names. If it isn't sure, it asks you ("Is this them?"). You can also paste a Discogs seller
+   link or webshop address yourself.
 3. **Check my playlists.** The app reads the shop's Discogs stock (newest first) and matches it against
    the songs in your Spotify playlists:
    - **On your playlists**: the record, or a single or EP of a song you play. "Another version of"
@@ -69,7 +70,10 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      people have, jazz especially). A VG+ copy counts too when more people want the record than have it.
    - **Cheapest on Discogs**: copies in VG+ or better that are cheaper than every other copy for sale
      on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy, so the app can't
-     say how much cheaper.
+     say how much cheaper. A webshop's copy isn't on Discogs, so for those it can: "12% less", and the
+     next cheapest price. Webshops don't grade second-hand records: those are marked **Condition not
+     listed**. **Sort by: Biggest discount** puts the biggest of those first; the rest come
+     after.
    - **Why not Discogs' price guide?** Accounts with seller settings get Discogs' price suggestions for
      each condition, but they run far above real prices: on 30 records tested, the cheapest copy for sale
      was typically under a third of the guide's figure. The guide would call most records bargains,
@@ -80,6 +84,13 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
 
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app
 only fetches what's been listed since your last visit.
+
+**Shops' own webshops.** Some shops sell online through their own webshop rather than Discogs. If it
+runs on [Common Ground](https://common-ground.io), a webshop platform for record shops (its pages say so
+at the bottom), the app reads it like a Discogs shop: playlist matching, price checks and bargains all
+work. In Sydney, Altered States, fanático, Record Store and RPM Records are linked this way. Each record
+comes with its Discogs release, so prices are compared with Discogs as usual. New records count as Mint,
+as on Discogs.
 
 ## First-time setup (about 2 minutes)
 
@@ -109,6 +120,14 @@ only fetches what's been listed since your last visit.
   into Crate Finder's storage, because Deezer answers browsers only with a script.
 - **Full songs** need Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
   first if the app says so (iPhones put Spotify to sleep in the background).
+- **Webshops don't grade second-hand records.** They can still be bargains, marked **Condition not
+  listed** (look them over: they could be worn), but never must-buys, and a hunt checks graded copies
+  first. Their Discogs release is on each record's own page (about 30 KB), so a hunt looks those up
+  last, once every shop's stock is in: a few hundred pages for a big shop, once. Records the webshop
+  hasn't matched to a Discogs release can't be price-checked at all.
+- **Webshops on a shop's own domain** (like store.fanatico.au) work only once added to the app: to
+  `OWN_DOMAINS` in `js/commonground.js` and to `connect-src` in `index.html`'s security policy (a test
+  checks the two agree). Addresses ending in common-ground.io work for any shop.
 - Discogs stock can be in the shop's storage or already sold in person. The staff card has the
   catalogue number to ask about.
 
@@ -116,7 +135,8 @@ only fetches what's been listed since your last visit.
 
 Everything runs in your browser. Your Discogs token and Spotify sign-in are stored in this browser's
 local storage and sent only to Discogs and Spotify. When you tap a cover, the record's artist and
-title are sent to Deezer's search to find the preview. (The Discogs token goes in the request address,
+title are sent to Deezer's search to find the preview. A shop's webshop is read straight from the
+webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
 and shop locations come from OpenStreetMap.
 
@@ -131,12 +151,13 @@ css/app.css           styles (light and dark)
 js/app.js             screens: map, shop card, results, my shops, settings
 js/match.js           matching Discogs listings to playlist songs (pure, tested)
 js/price.js           "is this a good price?", bargains and must-buys (pure, tested)
-js/discogs.js         Discogs API: stock, users, rate limiting
+js/discogs.js         Discogs API and webshops: stock, users, rate limiting
+js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
-js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs
-data/known-shops.json shops already linked to Discogs (so they show without an OpenStreetMap search)
+js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs or a webshop
+data/known-shops.json shops already linked (so they show without an OpenStreetMap search)
 tools/                find_discogs_links.py (link a city's shops), make_icons.py
 ```
 
@@ -168,9 +189,11 @@ South of the equator the area starts with a minus sign, so put `--` before it:
 DISCOGS_TOKEN=... python3 tools/find_discogs_links.py --city sydney,australia,nsw -- -34.08,150.85,-33.68,151.35
 ```
 
-It saves every music shop it finds. It links a Discogs account only when the shop's website links to it,
+It saves every music shop it finds. First it checks each shop's website for a Common Ground webshop,
+and links that if there is one; if the webshop is on the shop's own domain, it warns that the domain
+needs adding to the app (see *Limits*). It links a Discogs account only when the shop's website links to it,
 or when the account's home page is the shop's website. It prints likely matches it isn't sure of; add
 those with `--add osm=node/123 user=name` once you've checked them.
 
-Not affiliated with Discogs or Spotify. Data from the Discogs API, Spotify Web API and OpenStreetMap
+Not affiliated with Discogs, Spotify or Common Ground. Data from the Discogs API, Spotify Web API, shops' webshops and OpenStreetMap
 (ODbL).

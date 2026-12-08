@@ -79,17 +79,32 @@ export const MUST_BUY_FOR_SALE = 20;
 export const MUST_BUY_MANY_DEMAND = 1 / 2;
 
 /**
+ * Webshops don't grade their second-hand records. They can still be "cheapest on Discogs" bargains,
+ * marked "condition not listed", but never must-buys (the cheapest copy says less when it could be
+ * worn), and they rank after graded copies: their score counts this much.
+ */
+export const UNGRADED_WEIGHT = 0.5;
+
+/** A webshop's second-hand copy, whose condition isn't listed. */
+export function ungraded(l) {
+  return !!l?.offDiscogs && !gradeOf(l.condition);
+}
+
+/**
  * Which records to check first, from what the shop's stock already says (no extra requests):
  * records lots of people want, that few people have, at a low price. 0 means don't check it.
  * l: a listing with want/have (Discogs wantlist and collection counts). grades: HUNT_GRADES or CHEAPEST_GRADES.
  */
 export function huntScore(l, grades = HUNT_GRADES) {
   const p = l?.price?.value;
-  const wanted = l?.want >= MIN_WANTS || (l?.want >= RARE_WANTS && l.want > (l.have || 0));
-  if (!l?.releaseId || !(p > 0) || !wanted || !grades.has(gradeOf(l.condition))) return 0;
-  const demand = (l.want * l.want) / Math.max(l.want, l.have || 0); // wants, less for records everyone has
+  // Webshop records don't come with wantlist counts (want is null): every one in great shape is worth a look.
+  const unknown = l?.want == null && l?.offDiscogs;
+  const wanted = unknown || l?.want >= MIN_WANTS || (l?.want >= RARE_WANTS && l.want > (l.have || 0));
+  const graded = grades.has(gradeOf(l?.condition));
+  if (!l?.releaseId || !(p > 0) || !wanted || !(graded || ungraded(l))) return 0;
+  const demand = unknown ? 1 : (l.want * l.want) / Math.max(l.want, l.have || 0); // wants, less for records everyone has
   const cost = p / (POSTAGE[l.price.currency] ?? 10); // in "postages", so currencies compare
-  return demand / Math.max(cost, 0.1);
+  return ((graded ? 1 : UNGRADED_WEIGHT) * demand) / Math.max(cost, 0.1);
 }
 
 /**
@@ -100,8 +115,10 @@ export function huntScore(l, grades = HUNT_GRADES) {
  *   {kind: "below", saving, worth, grade, must}: at least BARGAIN_SHARE under the guide for its
  *     condition (worth is the guide in the shop's currency). Postage doesn't come into it: you buy
  *     in the shop;
- *   {kind: "cheapest", forSale, grade, must}: no guide, but cheaper than every other copy for sale,
- *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
+ *   {kind: "cheapest", forSale, grade, must, next, saving}: no guide, but cheaper than every other
+ *     copy for sale, of at least CHEAPEST_MIN_FOR_SALE (forSale counts this one), and in great
+ *     condition, or a webshop's ungraded second-hand copy (grade ""; see ungraded()). next and
+ *     saving: the next cheapest copy and how much less this one is, when that's known (see discount()).
  * must: too good to leave. At least MUST_BUY_SHARE under the going rate; or (no guide) a Mint or
  *   Near Mint copy that's the cheapest on Discogs, of a record at least MUST_BUY_WANTS people want,
  *   and at least two thirds as many want as have (so copies sell), or half as many when it's the
@@ -127,10 +144,27 @@ export function bargainVerdict(l, market) {
   const low = s?.lowest;
   if (!low || low.currency !== p.currency) return null;
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
-  if (!cheapest || !CHEAPEST_GRADES.has(grade) || !((s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE)) return null;
+  // Copies for sale, this one included: Discogs counts a Discogs shop's own copy, not a webshop's.
+  const copies = (s.forSale || 0) + (l.offDiscogs ? 1 : 0);
+  if (!cheapest || !(CHEAPEST_GRADES.has(grade) || ungraded(l)) || !(copies >= CHEAPEST_MIN_FOR_SALE)) return null;
   const have = l.have || 0;
   const demand = grade === "VG+" ? l.want > have
-    : l.want >= (s.forSale >= MUST_BUY_FOR_SALE ? MUST_BUY_MANY_DEMAND : MUST_BUY_DEMAND) * have;
-  const must = l.want >= MUST_BUY_WANTS && demand;
-  return { kind: "cheapest", forSale: s.forSale, grade, must };
+    : l.want >= (copies >= MUST_BUY_FOR_SALE ? MUST_BUY_MANY_DEMAND : MUST_BUY_DEMAND) * have;
+  const must = grade !== "" && l.want >= MUST_BUY_WANTS && demand;
+  const { next, saving } = discount(l, s);
+  return { kind: "cheapest", forSale: copies, grade, must, next, saving };
+}
+
+/**
+ * How much less this copy costs than the next cheapest copy for sale on Discogs: {next, saving}
+ * (saving: a share, 0.25 = 25% less), or {next: null, saving: null} when that isn't known.
+ * It's known for webshop copies: they aren't on Discogs, so its cheapest copy is someone else's.
+ * For a Discogs shop's copy it isn't: when it's the cheapest, Discogs' "lowest price" is this copy,
+ * and Discogs doesn't tell apps what the next one costs.
+ */
+export function discount(l, stats) {
+  const low = stats?.lowest;
+  const p = l?.price;
+  if (!l?.offDiscogs || !(low?.value > 0) || p?.value == null || low.currency !== p.currency) return { next: null, saving: null };
+  return { next: low, saving: Math.max(0, 1 - p.value / low.value) };
 }

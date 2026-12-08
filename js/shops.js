@@ -2,6 +2,7 @@
 import { idb, prefs } from "./store.js";
 import * as discogs from "./discogs.js";
 import { siteDomain, usernameGuesses } from "./match.js";
+import { webshopGuesses } from "./commonground.js";
 
 const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 const AREA_MAX_AGE = 14 * 864e5;
@@ -35,8 +36,10 @@ export function load() {
       const body = await res.json();
       knownAreas = body.areas || [];
       for (const s of body.shops || []) {
-        all.set(`osm:${s.osm}`, {
-          key: `osm:${s.osm}`, name: s.name, lat: s.lat, lon: s.lon, website: s.website || "",
+        // Shops come from OpenStreetMap ("osm"), or by hand ("key") when they aren't on it yet.
+        const key = s.key || `osm:${s.osm}`;
+        all.set(key, {
+          key, name: s.name, lat: s.lat, lon: s.lon, website: s.website || "",
           address: s.address || "", discogs: s.discogs || [], how: s.how || "",
         });
       }
@@ -138,14 +141,28 @@ export async function searchArea(south, west, north, east, { signal } = {}) {
 }
 
 /**
- * Look for a shop's Discogs account by likely usernames.
- * Returns {confirmed: [user], candidates: [user]}: confirmed when the account's home page is the shop's website.
+ * Look for a shop's stock online: its own Common Ground webshop, or its Discogs account by likely
+ * usernames. Returns {confirmed: [user], candidates: [user]}: confirmed when the shop's website is
+ * the webshop (or leads to it), or the Discogs account's home page is the shop's website. A webshop
+ * found by the shop's name is only a candidate. Webshops are users too (see discogs.user()).
  */
 export async function findDiscogs(shop, { signal } = {}) {
   const domain = siteDomain(shop.website);
   const rejected = new Set(prefs.get("rejected", {})[shop.key] || []);
   const out = { confirmed: [], candidates: [] };
   const have = new Set();
+
+  // A webshop has the shop's whole stock (it sends Discogs some of it, if any), so it comes first.
+  const sites = webshopGuesses(shop.name, shop.website);
+  for (const url of sites) {
+    const u = await discogs.findWebshop(url, { signal });
+    if (!u || have.has(u.username) || rejected.has(u.username.toLowerCase()) || !u.num_for_sale) continue;
+    have.add(u.username);
+    const own = domain && siteDomain(url) && (siteDomain(url) === domain || siteDomain(url).endsWith(`.${domain}`));
+    (own ? out.confirmed : out.candidates).push(u);
+  }
+  if (out.confirmed.length) return out;
+
   for (const guess of usernameGuesses(shop.name, shop.website)) {
     if (rejected.has(guess.toLowerCase())) continue;
     let u;

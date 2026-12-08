@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bargainVerdict, huntScore, CHEAPEST_GRADES } from "../js/price.js";
+import { bargainVerdict, huntScore, discount, ungraded, CHEAPEST_GRADES } from "../js/price.js";
 
 const aud = (value) => ({ value, currency: "AUD" });
 const gbp = (value) => ({ value, currency: "GBP" });
@@ -37,7 +37,7 @@ test("guide in your Discogs currency, shop in another", () => {
 
 test("without the guide: the cheapest of many copies, in great condition", () => {
   assert.deepEqual(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 60, have: 80 }), stats(19.95, 11)),
-    { kind: "cheapest", forSale: 11, grade: "VG+", must: false });
+    { kind: "cheapest", forSale: 11, grade: "VG+", must: false, next: null, saving: null }); // what the next copy costs isn't known
   assert.equal(bargainVerdict(listing(aud(19.95), "Very Good (VG)"), stats(19.95, 11)), null); // worn
   assert.equal(bargainVerdict(listing(aud(19.95), "Mint (M)"), stats(19.95, 2)), null); // few to beat
   assert.equal(bargainVerdict(listing(aud(29.95), "Mint (M)"), stats(16.5, 8)), null); // not cheapest
@@ -89,4 +89,54 @@ test("must-buys: well under half the going rate, or the cheapest great copy of a
   assert.equal(vgPlus({ want: 300, have: 400 }).must, false); // VG+ needs more than Near Mint does
   assert.equal(vgPlus({ want: 40, have: 20 }).must, false); // too few people want it
   assert.equal(bargainVerdict(listing(aud(19.95), "Very Good (VG)", { want: 300, have: 100 }), stats(19.95, 20)), null); // worn: not a bargain without the guide
+});
+
+// Webshop records (a shop's own Common Ground webshop) aren't on Discogs, so Discogs' cheapest copy
+// is someone else's: how much less the shop's copy is, is known. They come without wantlist counts.
+const webshop = (price, condition = "New (M)", extra = {}) =>
+  listing(price, condition, { want: null, have: null, offDiscogs: true, ...extra });
+
+test("webshop copies: cheaper than every copy on Discogs, and by how much", () => {
+  const v = bargainVerdict(webshop(aud(30)), stats(40, 4));
+  assert.equal(v.kind, "cheapest");
+  assert.equal(v.forSale, 5); // the 4 on Discogs, and this one
+  assert.deepEqual(v.next, aud(40));
+  assert.equal(v.saving, 0.25);
+  assert.equal(v.must, false); // no wantlist counts yet
+  assert.equal(bargainVerdict(webshop(aud(30)), stats(40, 3)), null); // only 3 others to beat
+  assert.equal(bargainVerdict(webshop(aud(45)), stats(40, 9)), null); // dearer than Discogs' cheapest
+  assert.equal(bargainVerdict(webshop(aud(40)), stats(40, 9)).saving, 0); // the same price: cheapest, but no discount
+});
+
+test("webshop copies become must-buys once Discogs' wantlist counts are in", () => {
+  assert.equal(bargainVerdict(webshop(aud(30), "New (M)", { want: 300, have: 400 }), stats(40, 9)).must, true);
+  assert.equal(bargainVerdict(webshop(aud(30), "New (M)", { want: 30, have: 400 }), stats(40, 9)).must, false);
+});
+
+test("webshop second-hand copies: bargains, condition not listed, never must-buys", () => {
+  const v = bargainVerdict(webshop(aud(30), "Second hand"), stats(40, 9));
+  assert.deepEqual(v, { kind: "cheapest", forSale: 10, grade: "", must: false, next: aud(40), saving: 0.25 });
+  assert.equal(bargainVerdict(webshop(aud(30), "Second hand", { want: 900, have: 100 }), stats(40, 30)).must, false);
+  assert.equal(bargainVerdict(webshop(aud(45), "Second hand"), stats(40, 9)), null); // dearer
+  assert.ok(ungraded(webshop(aud(30), "Second hand")));
+  assert.ok(!ungraded(webshop(aud(30))) && !ungraded(listing(aud(30), "Mint (M)")));
+  // On Discogs a copy always has a grade; one that somehow doesn't still isn't a bargain.
+  assert.equal(bargainVerdict(listing(aud(19.95), "", { want: 60, have: 80 }), stats(19.95, 11)), null);
+});
+
+test("discount: known for webshop copies only", () => {
+  assert.deepEqual(discount(webshop(aud(30)), { lowest: aud(40), forSale: 4 }), { next: aud(40), saving: 0.25 });
+  assert.deepEqual(discount(listing(aud(30), "Mint (M)"), { lowest: aud(30), forSale: 4 }), { next: null, saving: null });
+  assert.deepEqual(discount(webshop(aud(30)), { lowest: gbp(20), forSale: 4 }), { next: null, saving: null }); // other currency
+  assert.deepEqual(discount(webshop(aud(30)), { lowest: null, forSale: 0 }), { next: null, saving: null });
+});
+
+test("hunt: every webshop copy is worth a look, new ones and cheaper ones first", () => {
+  assert.ok(huntScore(webshop(aud(20)), CHEAPEST_GRADES) > huntScore(webshop(aud(60)), CHEAPEST_GRADES));
+  assert.ok(huntScore(webshop(aud(60)), CHEAPEST_GRADES) > 0);
+  // Second hand (not graded): worth a look, but after a new copy at the same price.
+  assert.ok(huntScore(webshop(aud(20), "Second hand"), CHEAPEST_GRADES) > 0);
+  assert.ok(huntScore(webshop(aud(20), "Second hand"), CHEAPEST_GRADES) < huntScore(webshop(aud(20)), CHEAPEST_GRADES));
+  assert.equal(huntScore(listing(aud(20), "Good (G)"), CHEAPEST_GRADES), 0); // worn, on Discogs
+  assert.equal(huntScore(webshop(aud(20), "New (M)", { releaseId: null }), CHEAPEST_GRADES), 0); // release not known yet
 });

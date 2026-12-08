@@ -4,6 +4,8 @@
     DISCOGS_TOKEN=... python3 tools/find_discogs_links.py 59.25,17.9,59.40,18.2
 
 The area is south,west,north,east. For each music shop OpenStreetMap knows about there:
+  0. see if the shop's website is a Common Ground webshop (or has one at shop.<its domain>):
+     that has the shop's whole stock, and the app reads it like a Discogs shop ("cg:<host>");
   1. look for a discogs.com/seller/... or /user/... link on the shop's own website;
   2. try likely usernames (shop name, web address) and keep an account only if its
      Discogs home page is the shop's website, or it's in the same city and sells records.
@@ -134,9 +136,38 @@ def website_links(website: str) -> list[str]:
     return found
 
 
+def webshop(website: str) -> str | None:
+    """The shop's Common Ground webshop ("cg:<host>"), if its website is one or has one at shop.<domain>."""
+    domain = site_domain(website)
+    if not domain:
+        return None
+    base = website if website.startswith("http") else f"https://{website}"
+    # Plain http too: some domain forwarders' https is too old for Python to connect to.
+    for url in dict.fromkeys([base, re.sub(r"^https:", "http:", base), f"https://shop.{domain}"]):
+        try:
+            # Some shops' domains only forward their home page to the webshop: follow that first.
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=20) as resp:
+                host = (urllib.parse.urlparse(resp.geturl()).hostname or "").lower()
+            req = urllib.request.Request(f"https://{host}/catalogue/releases", headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                body = resp.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - not there
+            continue
+        if host and "item-tile" in body:  # a record in its catalogue
+            return f"cg:{host}"
+    return None
+
+
 def check(shop: dict, discogs: Discogs, city_words: list[str]) -> tuple[list[str], list[str], str]:
-    """Returns (confirmed usernames, possible usernames, how)."""
+    """Returns (confirmed usernames, possible usernames, how). A webshop's "username" is "cg:<host>"."""
     domain = site_domain(shop["website"])
+    found = webshop(shop["website"])
+    if found:
+        host = found[3:]
+        if not host.endswith(".common-ground.io"):
+            print(f"  ! {shop['name']}: its webshop is on its own domain. The app can only read it once https://{host} "
+                  "is in connect-src in index.html and in OWN_DOMAINS in js/commonground.js.", file=sys.stderr)
+        return [found], [], "its own webshop (Common Ground)"
     confirmed, possible = [], []
     for name in website_links(shop["website"]):
         user = discogs.user(name)

@@ -35,6 +35,18 @@
    "how": "Discogs home page is the shop's website"
   },
   {
+   "key": "manual:altered-states-records",
+   "name": "Altered States Records",
+   "lat": -33.898188,
+   "lon": 151.176938,
+   "website": "https://alteredstatesrecords.com/",
+   "address": "31A Enmore Rd, Newtown",
+   "discogs": [
+    "cg:altered-states.common-ground.io"
+   ],
+   "how": "its own webshop (Common Ground), checked by hand; not on OpenStreetMap yet (opened in 2026)"
+  },
+  {
    "osm": "node/10247546178",
    "name": "Andra Jazz",
    "lat": 59.34403,
@@ -161,7 +173,10 @@
    "lat": 59.365789,
    "lon": 17.990005,
    "website": "https://dgr.se",
-   "discogs": []
+   "discogs": [
+    "DeliciousGoldfishRec"
+   ],
+   "how": "Discogs home page is the shop's website"
   },
   {
    "osm": "node/12132323636",
@@ -192,6 +207,18 @@
     "Fade-records"
    ],
    "how": "link on the shop's website"
+  },
+  {
+   "key": "manual:fanatico-records",
+   "name": "fanático records",
+   "lat": -33.912716,
+   "lon": 151.162414,
+   "website": "https://store.fanatico.au/",
+   "address": "1/43-45 Sydney St, Marrickville",
+   "discogs": [
+    "cg:store.fanatico.au"
+   ],
+   "how": "its own webshop (Common Ground), checked by hand; not on OpenStreetMap yet"
   },
   {
    "osm": "node/5825287524",
@@ -355,9 +382,9 @@
    "lon": 151.214756,
    "website": "",
    "discogs": [
-    "recordstoresydney"
+    "cg:shop.recordstore.com.au"
    ],
-   "how": "checked by hand"
+   "how": "its own webshop (Common Ground), checked by hand; its Discogs account has nothing for sale"
   },
   {
    "osm": "node/4840006621",
@@ -421,9 +448,9 @@
    "lon": 151.158913,
    "website": "",
    "discogs": [
-    "RPMSydney"
+    "cg:rpm-records-posters-memorabilia.common-ground.io"
    ],
-   "how": "checked by hand"
+   "how": "its own webshop (Common Ground), checked by hand; it has far more than its Discogs account"
   },
   {
    "osm": "node/7271858006",

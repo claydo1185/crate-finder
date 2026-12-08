@@ -1,5 +1,8 @@
 // Discogs API: shop stock, user lookups, and a rate limiter that keeps under 60 requests a minute.
+// Shops' own Common Ground webshops are read here too (see commonground.js), so every screen that
+// reads a Discogs seller's stock can read a webshop's the same way: a webshop's id is "cg:<host>".
 import { idb, prefs } from "./store.js";
+import * as cg from "./commonground.js";
 
 const API = "https://api.discogs.com";
 export const PER_PAGE = 100;
@@ -189,8 +192,9 @@ export function identity() {
   return request("/oauth/identity", {}, { priority: true });
 }
 
-/** A Discogs user's public profile, cached for a week (misses too, so guesses stay cheap). */
+/** A Discogs user's public profile, cached for a week (misses too, so guesses stay cheap). Webshops too. */
 export async function user(name, { fresh = false, signal } = {}) {
+  if (cg.isWebshop(name)) return webshop(name, { fresh, signal });
   const key = `user:${name.toLowerCase()}`;
   const cached = await idb.get(key);
   if (cached && !fresh && Date.now() - cached.at < 7 * 864e5) {
@@ -280,9 +284,11 @@ export async function loadInventory(seller, opts = {}) {
   }
 }
 
-async function loadInventoryNow(seller, {
-  onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false, low = () => false,
-} = {}) {
+async function loadInventoryNow(seller, opts = {}) {
+  if (cg.isWebshop(seller)) return loadWebshopNow(seller, opts);
+  const {
+    onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false, low = () => false,
+  } = opts;
   const pri = (p) => () => (low() ? "low" : p);
   const key = `inv:${seller.toLowerCase()}`;
   let cached = forceFull ? null : await idb.get(key);
@@ -353,6 +359,280 @@ async function loadInventoryNow(seller, {
   onProgress({ loaded: listings.length, total, done: true, cachedAt: out.at, partial: failed.length > 0 });
   if (failed.length && failed.length === rest.length && rest.length) throw failed[0].reason;
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Webshops (Common Ground). They aren't Discogs: their pages come at their own, gentler pace, so
+// reading a webshop doesn't wait for Discogs or use up its allowance.
+
+const webLimiter = new Limiter({ max: 120, windowMs: 60_000, concurrency: 2, burst: 4, intervalMs: 400 });
+
+/**
+ * A webshop page: {html, url} (url: where it ended up, after redirects). Tries again when the
+ * connection drops or the server is busy, up to `tries` times (once, for guesses).
+ */
+async function webPage(url, { signal, priority = false, tries = 4 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    let res;
+    try {
+      res = await webLimiter.run(() => fetch(url, { signal, referrerPolicy: "no-referrer" }),
+        { signal, priority: attempt > 1 || priority });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      // Also what a website that isn't a Common Ground webshop looks like: it won't answer other sites.
+      if (attempt >= tries || !navigator.onLine) throw new DiscogsError("Couldn't reach the shop's webshop. Check your connection.", 0);
+      await sleep(2000 * attempt);
+      continue;
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt < tries) {
+      await sleep(3000 * attempt);
+      continue;
+    }
+    if (!res.ok) throw new DiscogsError(`The shop's webshop answered ${res.status}.`, res.status === 404 ? 404 : res.status);
+    return { html: await res.text(), url: res.url || url };
+  }
+}
+
+/**
+ * A webshop, like a Discogs user: {username: its id, name, num_for_sale, uri, webshop: true, ...},
+ * cached for a week. Its address may redirect (a shop's own domain to its common-ground.io one):
+ * username is then the id where it ended up. quick: a guess, so don't wait to try again.
+ */
+async function webshop(id, { fresh = false, signal, quick = false } = {}) {
+  const key = `user:${id}`;
+  const cached = await idb.get(key).catch(() => null);
+  if (cached && !fresh && Date.now() - cached.at < 7 * 864e5) {
+    if (cached.missing) throw new DiscogsError(`No webshop at ${cg.webshopBase(id)}`, 404);
+    return cached.data;
+  }
+  let page;
+  let final = id;
+  try {
+    const got = await webPage(cg.catalogueUrl(id, 1), { signal, priority: true, tries: quick ? 1 : 4 });
+    final = cg.webshopId(got.url) || id;
+    page = cg.parseCatalogue(got.html, final);
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    // Not there, or not a Common Ground page. A guess that can't be reached most likely isn't one
+    // either (other websites don't answer other sites); a linked webshop is just unreachable now.
+    const missing = err.status === 404 || !(err instanceof DiscogsError) || (quick && navigator.onLine);
+    if (!missing) throw err;
+    await idb.set(key, { at: Date.now(), missing: true }).catch(() => {});
+    throw new DiscogsError(`No webshop at ${cg.webshopBase(id)}`, 404);
+  }
+  const pages = page.pages || 1;
+  const data = {
+    username: final, name: page.name, location: "", home_page: cg.webshopBase(final),
+    num_for_sale: pages * page.listings.length, approx: pages > 1, // each page as full as the first (shops choose how full)
+    seller_rating: null, seller_num_ratings: 0, avatar_url: "", uri: cg.webshopBase(final), webshop: true,
+  };
+  await idb.set(key, { at: Date.now(), data }).catch(() => {});
+  if (final !== id) await idb.set(`user:${final}`, { at: Date.now(), data }).catch(() => {});
+  return data;
+}
+
+/** Is this a webshop's id (rather than a Discogs username)? */
+export const isWebshop = cg.isWebshop;
+
+/** Can the app read the webshop at this address? (Only common-ground.io, and the shops' own domains it lists.) */
+export const canReadWebshop = (url) => cg.readable(cg.webshopId(url));
+
+/** Look for a webshop at an address. Resolves to it, or null. quick: don't try again if it fails. */
+export async function findWebshop(url, { signal, quick = true } = {}) {
+  const id = cg.webshopId(url);
+  if (!id || !cg.readable(id)) return null;
+  try {
+    return await webshop(id, { signal, quick, fresh: !quick });
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    return null;
+  }
+}
+
+/** How much of a seller's stock the app can see: Discogs shows apps a seller's newest 10,000 listings. */
+export function visibleTotal(seller, total) {
+  return cg.isWebshop(seller) ? total || 0 : Math.min(total || 0, MAX_PAGES * PER_PAGE);
+}
+
+/** The Discogs releases of a webshop's records that its catalogue didn't say: {item id: release id, or 0 for none}. */
+async function knownReleases(id) {
+  return (await idb.get(`cgrel:${id}`).catch(() => null)) || {};
+}
+
+async function saveReleases(id, found) {
+  const all = { ...(await knownReleases(id)), ...found };
+  await idb.set(`cgrel:${id}`, all).catch(() => {});
+}
+
+/**
+ * A webshop's stock, like loadInventory for a Discogs seller. Its catalogue is read newest first,
+ * 80 or so records a page. needWants (a bargain hunt): also look up the Discogs release of records that
+ * could be bargains (new ones) when the catalogue doesn't say it, on each record's own page. That's
+ * saved, so it happens once per record; onBatch gets those records again, with their release.
+ */
+async function loadWebshopNow(id, {
+  onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false, low = () => false,
+} = {}) {
+  const pri = (p) => () => (low() ? "low" : p);
+  const key = `inv:${id.toLowerCase()}`;
+  const known = await knownReleases(id);
+  const withRelease = (ls) => ls.map((l) => (l.releaseId || !known[l.id] ? l : { ...l, releaseId: known[l.id] }));
+  const read = async (n, p) => {
+    const { html } = await webPage(cg.catalogueUrl(id, n), { signal, priority: pri(p) });
+    const page = cg.parseCatalogue(html, id);
+    return { ...page, listings: withRelease(page.listings) };
+  };
+  const save = async (value) => {
+    try {
+      await idb.set(key, value);
+      noteSaved(id, value.at);
+    } catch (err) {
+      console.warn("Couldn't cache stock", err);
+    }
+  };
+  let out;
+  let partial = false;
+  const cached = forceFull ? null : await idb.get(key);
+  if (cached && Date.now() - (cached.fullAt || 0) < FULL_REFRESH_MS) {
+    out = { ...cached, listings: withRelease(cached.listings) };
+    onBatch(out.listings);
+    onProgress({ loaded: out.listings.length, total: out.total, done: false, cachedAt: out.at });
+    if (Date.now() - out.at >= FRESH_MS) {
+      // What's been added since last time: newest first, until a page has records already known.
+      const have = new Set(out.listings.map((l) => l.id));
+      const added = [];
+      for (let n = 1; ; n += 1) {
+        const page = await read(n, true);
+        const fresh = page.listings.filter((l) => !have.has(l.id));
+        added.push(...fresh);
+        onBatch(fresh);
+        onProgress({ loaded: out.listings.length + added.length, total: out.total + added.length, done: false, cachedAt: out.at });
+        if (fresh.length < page.listings.length || !page.listings.length || n >= (page.pages || 1)) break;
+      }
+      const listings = [...added, ...out.listings];
+      out = { ...out, at: Date.now(), total: listings.length, listings };
+      await save(out);
+    }
+  } else {
+    // The whole stock: page 1 says how many pages there are, then the rest, a few at a time.
+    const first = await read(1, true);
+    const pages = Math.max(1, first.pages || 1);
+    const estimate = pages * first.listings.length; // each page as full as the first
+    const byPage = [first.listings];
+    let loaded = first.listings.length;
+    onBatch(first.listings);
+    onProgress({ loaded, total: estimate, done: pages <= 1, cachedAt: null });
+    const rest = [];
+    for (let n = 2; n <= pages; n += 1) {
+      rest.push(read(n, false).then((page) => {
+        byPage[n - 1] = page.listings;
+        loaded += page.listings.length;
+        onBatch(page.listings);
+        onProgress({ loaded, total: Math.max(estimate, loaded), done: false, cachedAt: null });
+      }));
+    }
+    const results = await Promise.allSettled(rest);
+    if (signal?.aborted) throw abortError();
+    const failed = results.filter((r) => r.status === "rejected");
+    if (failed.length && failed.length === rest.length && rest.length) throw failed[0].reason;
+    partial = failed.length > 0;
+    const seen = new Set();
+    const listings = byPage.flat().filter((l) => l && !seen.has(l.id) && seen.add(l.id));
+    out = { v: LISTING_VERSION, at: Date.now(), fullAt: partial ? 0 : Date.now(), total: listings.length, listings };
+    await save(out);
+    // Now the exact number for sale is known (the catalogue only says how many pages).
+    const info = await idb.get(`user:${id}`).catch(() => null);
+    if (info?.data && !partial) await idb.set(`user:${id}`, { ...info, data: { ...info.data, num_for_sale: listings.length, approx: false } }).catch(() => {});
+  }
+  if (needWants) out = await lookUpReleases(id, out, known, { signal, onBatch, priority: pri(false), save });
+  onProgress({ loaded: out.listings.length, total: out.total, done: true, cachedAt: out.at, partial });
+  return out;
+}
+
+/**
+ * Records that could be bargains, priced, with no Discogs release known yet: new ones (graded Mint),
+ * or with secondHand, the second-hand ones too (webshops don't grade those).
+ */
+const worthLookingUp = (l, known, secondHand = false) => !l.releaseId && !(l.id in known) && l.price?.value > 0
+  && (secondHand || /\((M|NM or M-|VG\+)\)/.test(l.condition));
+
+async function lookUpReleases(id, inv, known, { signal, onBatch, onProgress = () => {}, priority, save, secondHand = false }) {
+  const todo = inv.listings.filter((l) => worthLookingUp(l, known, secondHand));
+  for (let i = 0; i < todo.length; i += 20) {
+    onProgress(i, todo.length);
+    const found = {};
+    await Promise.all(todo.slice(i, i + 20).map(async (l) => {
+      try {
+        const { html } = await webPage(l.uri, { signal, priority });
+        found[l.id] = cg.parseRelease(html, l.id) || 0;
+      } catch (err) {
+        if (err.name === "AbortError") throw err; // otherwise: try again next time
+      }
+    }));
+    Object.assign(known, found);
+    await saveReleases(id, found);
+    onBatch(todo.slice(i, i + 20).filter((l) => known[l.id]).map((l) => ({ ...l, releaseId: known[l.id] })));
+  }
+  onProgress(todo.length, todo.length);
+  if (!todo.length) return inv;
+  const out = { ...inv, listings: inv.listings.map((l) => (l.releaseId || !known[l.id] ? l : { ...l, releaseId: known[l.id] })) };
+  await save(out);
+  return out;
+}
+
+/**
+ * Look up the Discogs releases of a webshop's second-hand records, from the saved stock. Each is on
+ * the record's own page (about 30 KB): hundreds for a big shop, so a hunt does this last, once every
+ * shop's stock is in, and only once per record. onBatch: records that gained a release.
+ * onProgress(done, total).
+ */
+export async function lookUpSecondHand(id, { signal, onBatch = () => {}, onProgress = () => {}, low = () => false } = {}) {
+  const key = `inv:${id.toLowerCase()}`;
+  const inv = await idb.get(key).catch(() => null);
+  if (!inv?.listings) return;
+  const known = await knownReleases(id);
+  // The stock may have been read again meanwhile: add the releases to what's saved now.
+  const save = async () => {
+    const now = (await idb.get(key).catch(() => null)) || inv;
+    const listings = now.listings.map((l) => (l.releaseId || !known[l.id] ? l : { ...l, releaseId: known[l.id] }));
+    await idb.set(key, { ...now, listings }).catch((err) => console.warn("Couldn't cache stock", err));
+  };
+  await lookUpReleases(id, inv, known, { signal, onBatch, onProgress, save, secondHand: true, priority: () => (low() ? "low" : false) });
+}
+
+/**
+ * A listing's Discogs release. Webshop catalogues only say it for some records; for the rest it's
+ * on the record's own page (looked up once, then saved). Null when there's none.
+ */
+export async function releaseOf(l, { signal } = {}) {
+  if (l.releaseId || !cg.isWebshop(l.seller)) return l.releaseId || null;
+  const known = await knownReleases(l.seller);
+  if (l.id in known) return known[l.id] || null;
+  const { html } = await webPage(l.uri, { signal, priority: true });
+  const release = cg.parseRelease(html, l.id) || 0;
+  await saveReleases(l.seller, { [l.id]: release });
+  return release || null;
+}
+
+/**
+ * How many people want a release on Discogs, and how many have it: {at, want, have}, saved for a
+ * week. Discogs' stock says this for its own listings; webshop records need asking (bargains only).
+ */
+export async function releaseCounts(releaseId, { signal, priority = false } = {}) {
+  const key = `counts:${releaseId}`;
+  const hit = fresh(await idb.get(key).catch(() => null), 7 * DAY_MS);
+  if (hit) return hit;
+  const body = await request(`/releases/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
+  const c = body.community || {};
+  const out = { at: Date.now(), want: c.want ?? 0, have: c.have ?? 0 };
+  await idb.set(key, out).catch(() => {});
+  return out;
+}
+
+/** Saved counts for many releases at once (no requests): {want, have} or null for each, in order. */
+export async function cachedCounts(releaseIds) {
+  const saved = await idb.getMany(releaseIds.map((id) => `counts:${id}`)).catch(() => []);
+  return releaseIds.map((_, i) => fresh(saved[i], 7 * DAY_MS) || null);
 }
 
 /** Prices change slowly, but a bargain is only shown on prices checked in the last day. */

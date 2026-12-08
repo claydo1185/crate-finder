@@ -350,7 +350,7 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .progress span { display: block; height: 100%; background: var(--accent); transition: width 0.3s; }
 .progress.done span { background: var(--ok); }
 /* One line, so the chips below don't jump up and down as the words change. */
-.status { margin: 6px 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status { margin-top: 6px; margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status.has-err, #shops-status { white-space: normal; }
 .status .err { color: var(--accent); }
 .chips {
