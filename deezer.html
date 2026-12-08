@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!--
+  Deezer's song search, for previews. Deezer answers browsers only with JSONP (a script from
+  api.deezer.com), so it runs here, in a frame js/preview.js opens sandboxed: a blank origin of its
+  own, with no way into Crate Finder's storage or tokens. The script below is allowed by its hash:
+  change it and tests/preview-frame.test.js says what the new hash is.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-o5Aypd0yx3UxcdBleI0L5kV459XhvYoBQzioYIbxjoE=' https://api.deezer.com; base-uri 'none'; form-action 'none'">
+<title>Crate Finder: preview search</title>
+<script>
+"use strict";
+(() => {
+  let asked = 0;
+  addEventListener("message", (e) => {
+    if (e.source !== parent) return;
+    const { id, path, params } = e.data || {};
+    if (typeof path !== "string" || !/^(search|track\/\d+)$/.test(path)) return;
+    const cb = `cf${++asked}`;
+    const s = document.createElement("script");
+    const done = (msg) => {
+      delete window[cb];
+      s.remove();
+      parent.postMessage({ id, ...msg }, "*");
+    };
+    window[cb] = (data) => done({ data });
+    s.onerror = () => done({ error: "network" });
+    s.onload = () => { if (window[cb]) done({ error: "bad" }); };
+    const url = new URL(`https://api.deezer.com/${path}`);
+    url.search = new URLSearchParams({ ...params, output: "jsonp", callback: cb });
+    s.src = url;
+    document.head.append(s);
+  });
+  parent.postMessage({ ready: true }, "*");
+})();
+</script>
+</head>
+</html>

@@ -185,12 +185,13 @@ test("previews: the song you play, by the right artist", () => {
   const { pickPreview } = matchExports;
   const results = [
     { trackName: "Folsom Prison Blues", artistName: "Johnny Cash Tribute Band", collectionName: "Hits", previewUrl: "https://a/1" },
-    { trackName: "Folsom Prison Blues (Live)", artistName: "Johnny Cash", collectionName: "At Folsom Prison (Live)", previewUrl: "https://a/2", trackViewUrl: "https://music.apple.com/x" },
+    { trackId: 2, trackName: "Folsom Prison Blues (Live)", artistName: "Johnny Cash", collectionName: "At Folsom Prison (Live)", previewUrl: "https://a/2", trackViewUrl: "https://www.deezer.com/track/2" },
     { trackName: "Ring of Fire", artistName: "Johnny Cash", collectionName: "Ring of Fire", previewUrl: "https://a/3" },
   ];
   const song = pickPreview(results, { song: "Folsom Prison Blues", artist: ["Johnny Cash"] });
   assert.equal(song.url, "https://a/2");
-  assert.equal(song.link, "https://music.apple.com/x");
+  assert.equal(song.link, "https://www.deezer.com/track/2");
+  assert.equal(song.id, 2);
   assert.equal(pickPreview(results, { song: "Hurt", artist: "Johnny Cash" }), null);
 });
 

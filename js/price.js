@@ -58,6 +58,12 @@ export const CHEAPEST_GRADES = new Set(["M", "NM or M-", "VG+"]);
 export const CHEAPEST_MIN_FOR_SALE = 5;
 /** Records fewer people want than this rarely sell for much, and Discogs has little to go on. */
 export const MIN_WANTS = 10;
+/** ...unless more people want it than have it: a rare record, so it gets a look from this many. */
+export const RARE_WANTS = 3;
+/** A must-buy: at most this share of the going rate for its condition (and a worthwhile sum off). */
+export const MUST_BUY_SHARE = 0.5;
+/** Without the guide, a must-buy is a near-mint copy that's the cheapest of this many on Discogs... */
+export const MUST_BUY_FOR_SALE = 15;
 
 /**
  * Which records to check first, from what the shop's stock already says (no extra requests):
@@ -66,7 +72,8 @@ export const MIN_WANTS = 10;
  */
 export function huntScore(l, grades = HUNT_GRADES) {
   const p = l?.price?.value;
-  if (!l?.releaseId || !(p > 0) || !(l.want >= MIN_WANTS) || !grades.has(gradeOf(l.condition))) return 0;
+  const wanted = l?.want >= MIN_WANTS || (l?.want >= RARE_WANTS && l.want > (l.have || 0));
+  if (!l?.releaseId || !(p > 0) || !wanted || !grades.has(gradeOf(l.condition))) return 0;
   const demand = (l.want * l.want) / Math.max(l.want, l.have || 0); // wants, less for records everyone has
   const cost = p / (POSTAGE[l.price.currency] ?? 10); // in "postages", so currencies compare
   return demand / Math.max(cost, 0.1);
@@ -77,10 +84,13 @@ export function huntScore(l, grades = HUNT_GRADES) {
  * guide is Discogs' price guide (what a copy in each condition goes for, from past sales, in your
  * Discogs currency); stats is the cheapest copy for sale now, in any condition (includes this one).
  * Returns null, or
- *   {kind: "below", saving, worth, grade}: at least BARGAIN_SHARE under the guide for its condition
- *     (worth is the guide in the shop's currency), and by a worthwhile amount;
- *   {kind: "cheapest", forSale, grade}: no guide, but cheaper than every other copy for sale, of
- *     at least CHEAPEST_MIN_FOR_SALE, and in great condition.
+ *   {kind: "below", saving, worth, grade, must}: at least BARGAIN_SHARE under the guide for its
+ *     condition (worth is the guide in the shop's currency), and by a worthwhile amount;
+ *   {kind: "cheapest", forSale, grade, must}: no guide, but cheaper than every other copy for sale,
+ *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
+ * must: too good to leave. Half the going rate or less, and at least a postage off; or (no guide) a
+ *   Mint or Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more, of a record that at least
+ *   half as many people want as have (so copies sell).
  */
 export function bargainVerdict(l, market) {
   const p = l?.price;
@@ -95,13 +105,16 @@ export function bargainVerdict(l, market) {
       const worth = { value: Math.round(((ref.value * p.value) / mine.value) * 100) / 100, currency: p.currency };
       const saving = 1 - mine.value / ref.value;
       const enough = worth.value - p.value >= (POSTAGE[p.currency] ?? 0) / 2; // not 2 off a 6 record
-      return saving >= BARGAIN_SHARE && enough ? { kind: "below", saving, worth, grade } : null;
+      if (saving < BARGAIN_SHARE || !enough) return null;
+      const must = saving >= MUST_BUY_SHARE && worth.value - p.value >= (POSTAGE[p.currency] ?? 10);
+      return { kind: "below", saving, worth, grade, must };
     }
   }
   const s = market.stats;
   const low = s?.lowest;
   if (!low || low.currency !== p.currency) return null;
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
-  return cheapest && CHEAPEST_GRADES.has(grade) && (s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE
-    ? { kind: "cheapest", forSale: s.forSale, grade } : null;
+  if (!cheapest || !CHEAPEST_GRADES.has(grade) || !((s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE)) return null;
+  const must = (grade === "M" || grade === "NM or M-") && s.forSale >= MUST_BUY_FOR_SALE && l.want * 2 >= (l.have || 0) && l.want > 0;
+  return { kind: "cheapest", forSale: s.forSale, grade, must };
 }

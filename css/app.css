@@ -525,6 +525,17 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
   to { box-shadow: 0 0 0 2px transparent; }
 }
 @media (prefers-reduced-motion: reduce) { .fresh .item { animation: none; } }
+/* A must-buy: the whole card in highlighter yellow, light or dark. */
+.must .item {
+  background: #ffd60a;
+  border-color: #e8b900;
+  color: #1b1a17;
+  box-shadow: 0 3px 14px rgba(255, 196, 0, 0.4);
+}
+.must .item .a, .must .item .m, .must .item .why i, .must .item .p small { color: #4d4632; }
+.must .item .why, .must .item .p .deal.good { color: #1b1a17; }
+.must .item .why b { text-transform: uppercase; letter-spacing: 0.04em; }
+.must-tag { background: #ffd60a; color: #1b1a17 !important; padding: 1px 6px; border-radius: 6px; }
 #bz-tip .tip { margin: 0 0 12px; }
 .tip-links { display: block; margin-top: 6px; }
 .results .sub { margin: -6px 0 8px; }

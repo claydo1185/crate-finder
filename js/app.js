@@ -10,6 +10,7 @@ import {
 import {
   priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, HUNT_GRADES, CHEAPEST_GRADES,
 } from "./price.js";
+import { START, fit, learnPoint, expectedGain } from "./value.js";
 import { prefs, idb } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -772,7 +773,7 @@ async function checkPrices(r) {
 }
 
 // ---------------------------------------------------------------------------
-// Playing: tap a cover for a 30-second preview from Apple Music, inside Crate Finder. The staff
+// Playing: tap a cover for a 30-second preview from Deezer, inside Crate Finder. The staff
 // card has the full song on Spotify (on your Spotify app, with Premium; else it opens Spotify).
 //
 // A play target says what to play for a row: {song, songArtists, id, name} for the song on your
@@ -833,14 +834,14 @@ async function tapCover(key, target) {
     if (nowPlaying.key !== key) return; // you tapped something else meanwhile
     if (!found) {
       setPlaying("", "");
-      toast("Apple Music has no preview of this one.", 6000, spotifyLink(target));
+      toast("Deezer has no preview of this one.", 6000, spotifyLink(target));
       return;
     }
     await pv.play(found.url);
     if (nowPlaying.key !== key) return;
     setPlaying(key, "preview");
     const other = target.song && normalize(cleanTitle(found.name)) !== normalize(cleanTitle(target.song)) || !target.song && target.fallback && !target.title;
-    toast(`Preview: “${found.name}”${other ? ` by ${found.artist}` : ""}`, 3500, found.link ? { href: found.link, label: "Apple Music" } : null);
+    toast(`Preview: “${found.name}”${other ? ` by ${found.artist}` : ""}`, 3500, found.link ? { href: found.link, label: "Deezer" } : null);
   } catch (err) {
     if (nowPlaying.key !== key) return;
     setPlaying("", "");
@@ -1654,15 +1655,21 @@ $("#view-shops").addEventListener("click", (e) => {
 // Bargains: records in shops near you that cost well below what they go for on Discogs, for their
 // condition. Discogs' price guide says what a copy in each condition sells for. Accounts without it
 // (no seller settings) get the next best thing: great copies that are the cheapest for sale anywhere.
+//
+// Discogs gives prices one record at a time, about one a second, so a hunt checks the records most
+// likely to be bargains first. What records go for is learned from every price checked (value.js),
+// and checked prices are kept for a week, so each hunt carries on where the last one stopped. A
+// bargain found on a price over a day old is checked again first.
 
-const HUNT_BATCH = 120; // price checks per hunt: about 2 minutes at Discogs' pace
 const MARKETS_READ = 3000; // saved price checks to look up when the screen opens
+const KEEP_MS = 7 * dg.DAY_MS; // how long a checked price is good for learning and ranking
 const FRESH_MS = 1800; // how long a bargain just found glows (the "found" animation in app.css)
 const SELLER_SETTINGS = "https://www.discogs.com/settings/seller";
 const bz = {
   scope: "", shops: [], missing: [], present: new Set(),
   pool: [], seen: new Set(), // the stock read so far: [{l, shop}], and which listings are in it
   groups: [], groupMap: new Map(), // records worth a price check, one per release and currency
+  model: START, learned: 0, // what records go for, and how many checked prices taught it
   market: new Map(), byKey: new Map(), shown: new Map(), head: "", list: "", ready: Promise.resolve(), // shown: key -> when first drawn
 };
 let hunt = null; // while hunting: {ctrl, scope, reading, readIdx, nShops, pct, stockDone, checked, current, wake}
@@ -1713,9 +1720,8 @@ function groupAdd(items) {
   const grades = dg.guidesOff() ? CHEAPEST_GRADES : HUNT_GRADES;
   for (const item of items) {
     const { l } = item;
-    if (!inFormat(l.format, format)) continue;
-    const score = huntScore(l, grades);
-    if (!score) continue;
+    if (!inFormat(l.format, format) || !huntScore(l, grades)) continue;
+    const score = itemScore(l);
     const k = `${l.releaseId}:${l.price.currency}`;
     let g = bz.groupMap.get(k);
     if (!g) {
@@ -1728,11 +1734,29 @@ function groupAdd(items) {
   }
 }
 
+/** How promising a copy is: how far under its going rate it's likely to cost (see value.js). */
+function itemScore(l) {
+  return expectedGain(bz.model, l, { needForSale: dg.guidesOff() });
+}
+
 /** All the records worth a price check, most promising first. */
 function rankPool() {
   bz.groupMap = new Map();
   bz.groups = [];
   groupAdd(bz.pool);
+  bz.groups.sort((a, b) => b.score - a.score);
+}
+
+/** Learn what records go for from the prices checked so far, and rank the records again. */
+function learn() {
+  const points = [];
+  for (const g of bz.groups) {
+    const p = learnPoint(g.items, bz.market.get(g.k));
+    if (p) points.push(p);
+  }
+  bz.model = fit(points);
+  bz.learned = points.length;
+  for (const g of bz.groups) g.score = Math.max(...g.items.map((item) => itemScore(item.l)));
   bz.groups.sort((a, b) => b.score - a.score);
 }
 
@@ -1743,13 +1767,36 @@ function bestUnchecked() {
   return best;
 }
 
-/** Rank the records again and look up the prices already checked (saved for a day). */
+/** When a market was checked: the price guide's date when there's a guide, else the cheapest copy's. */
+function checkedAt(m) {
+  return (m?.guide?.byGrade && Object.keys(m.guide.byGrade).length ? m.guide.at : m?.stats?.at) || 0;
+}
+
+/** A record that's a bargain on a price checked over a day ago: it's checked again before anything new. */
+function staleBargain() {
+  const old = Date.now() - dg.DAY_MS;
+  for (const g of bz.groups) {
+    const m = bz.market.get(g.k);
+    const at = checkedAt(m);
+    if (at && at < old && g.items.some((item) => bargainVerdict(item.l, m))) return g;
+  }
+  return null;
+}
+
+/** Roughly how long checking n more records takes, at Discogs' pace. */
+function huntTime(n) {
+  const min = Math.ceil((n * (dg.guidesOff() ? 1 : 2)) / 55);
+  return min < 90 ? `about ${plural(min, "minute")}` : `about ${Math.round(min / 60)} hours`;
+}
+
+/** Rank the records again, look up the prices already checked (in the last week) and learn from them. */
 async function refreshBargains() {
   rankPool();
   const todo = bz.groups.slice(0, MARKETS_READ).filter((g) => !bz.market.has(g.k));
   for (let i = 0; i < todo.length; i += 200) {
-    await Promise.all(todo.slice(i, i + 200).map(async (g) => bz.market.set(g.k, await dg.cachedMarket(g.id, g.cur))));
+    await Promise.all(todo.slice(i, i + 200).map(async (g) => bz.market.set(g.k, await dg.cachedMarket(g.id, g.cur, KEEP_MS))));
   }
+  learn();
   drawBargains(true);
 }
 
@@ -1782,38 +1829,47 @@ function bargainsFound() {
     const m = bz.market.get(g.k);
     if (!m) continue;
     checked += 1;
+    const at = checkedAt(m);
     for (const item of g.items) {
       const v = bargainVerdict(item.l, m);
-      if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v });
+      if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v, at });
     }
   }
-  below.sort((a, b) => b.v.saving - a.v.saving);
-  cheapest.sort((a, b) => b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l));
-  return { below, cheapest, checked };
+  // Must-buys first.
+  below.sort((a, b) => b.v.must - a.v.must || b.v.saving - a.v.saving);
+  cheapest.sort((a, b) => b.v.must - a.v.must || b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l));
+  const must = below.filter((x) => x.v.must).length + cheapest.filter((x) => x.v.must).length;
+  return { below, cheapest, checked, must };
 }
 
 const about = (p) => price({ value: p.value >= 20 ? Math.round(p.value) : p.value, currency: p.currency });
+/** " · checked 3 days ago" for a price over a day old. */
+const checkedNote = (at) => (at && Date.now() - at > dg.DAY_MS ? ` · checked ${ago(at)}` : "");
 
 function bargainRow(item, showShop, fresh = false) {
-  const { l, shop, v } = item;
+  const { l, shop, v, at } = item;
   const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
+  const must = v.must ? html`<b>Must buy</b> · ` : "";
   const why = v.kind === "below"
-    ? html`<span class="why">Usually ${about(v.worth)}${where}</span>`
-    : html`<span class="why">Cheapest of ${num(v.forSale)} on Discogs${where}</span>`;
+    ? html`<span class="why">${must}Usually ${about(v.worth)}${checkedNote(at)}${where}</span>`
+    : html`<span class="why">${must}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
   const tag = html`<small class="deal good">${v.kind === "below" ? `${Math.round(v.saving * 100)}% less` : "cheapest"}</small>`;
-  return fresh ? html`<div class="fresh">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
+  const cls = [fresh && "fresh", v.must && "must"].filter(Boolean).join(" ");
+  return cls ? html`<div class="${cls}">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
 }
 
 /** The bargain in words, for the staff card. */
-function bargainText({ l, v }) {
+function bargainText({ v, at }) {
   const name = GRADE_NAMES[v.grade] || v.grade;
+  const when = at && Date.now() - at > dg.DAY_MS ? html` Prices checked ${ago(at)}: a hunt checks them again first.` : "";
   if (v.kind === "below") {
-    return html`<b class="deal good">Bargain</b> · a ${name} copy usually goes for about ${about(v.worth)} on Discogs
-      (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.`;
+    return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Bargain"}</b> · a ${name} copy usually goes for
+      about ${about(v.worth)} on Discogs (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.${when}`;
   }
-  return html`<b class="deal good">Cheapest on Discogs</b> · cheaper than the other ${num(v.forSale - 1)} copies for sale there,
-    in any condition, and this one's ${name}. Discogs doesn't tell apps what the others cost.`;
+  return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheapest on Discogs"}</b> · cheaper than the other
+    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${v.must ? " Lots of people want it, too." : ""}
+    Discogs doesn't tell apps what the others cost.${when}`;
 }
 
 /** Draw Bargains from what's known. The list waits while your finger is on the screen. force: redraw now. */
@@ -1822,7 +1878,7 @@ function drawBargains(force = false) {
   if (el.hidden || !$("#bz-list", el)) return;
   const h = hunt && hunt.scope === bz.scope ? hunt : null;
   const shop = bz.scope ? shops.get(bz.scope) : null;
-  const { below, cheapest, checked } = bargainsFound();
+  const { below, cheapest, checked, must } = bargainsFound();
   const unchecked = bz.groups.length - checked;
   const format = currentFormat();
   const guideOff = dg.guidesOff();
@@ -1832,7 +1888,7 @@ function drawBargains(force = false) {
       <a href="#/bargains">All shops near you</a></p>`
     : html`<p class="muted">Records in shops ${here ? "near you" : "you've linked"} that cost well below what they go for on Discogs, for their condition.</p>`);
 
-  const label = !checked ? "Hunt for bargains" : unchecked ? `Check ${num(Math.min(HUNT_BATCH, unchecked))} more records` : "Look for new stock";
+  const label = !checked ? "Hunt for bargains" : unchecked ? "Keep hunting" : "Look for new stock";
   const head = html`
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
@@ -1853,17 +1909,20 @@ function drawBargains(force = false) {
     const now = dg.limiter.blockedUntil > Date.now() + 1500
       ? `Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s`
       : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
-    status = `${now}… ${plural(found, "bargain")} so far · ${plural(h.checked, "price")} checked${reading}. Keep this screen open.`;
+    const left = h.stockDone && unchecked ? ` · ${huntTime(unchecked)} to go` : "";
+    status = `${now}… ${plural(found, "bargain")} so far${must ? ` (${num(must)} must-buy)` : ""} · ${num(checked)} of ${num(bz.groups.length)} checked${left}${reading}.`
+      + " Keep this screen open.";
     const stock = h.stockDone ? 1 : (h.readIdx + h.pct / 100) / Math.max(1, h.nShops);
-    bar = Math.min(stock, h.checked / HUNT_BATCH); // done when the stock is read and the batch checked
+    bar = Math.min(stock, checked / Math.max(1, bz.groups.length)); // done when the stock is read and every record checked
   } else if (!bz.shops.length) {
     status = bz.scope ? "This shop isn't linked to Discogs." : "No shops yet. Tap a shop on the map to link it.";
   } else if (!bz.pool.length) {
-    status = `Crate Finder reads the stock of ${bz.shops.length === 1 ? "the shop" : plural(bz.shops.length, "shop")}, then checks the prices
-      of the records most wanted on Discogs (about 2 minutes for each ${HUNT_BATCH}).`;
+    status = `Crate Finder reads the stock of ${bz.shops.length === 1 ? "the shop" : plural(bz.shops.length, "shop")}, then checks prices on
+      Discogs, likeliest bargains first: it learns what records go for from every price it checks.`;
   } else {
     const read = bz.shops.length - bz.missing.length;
-    status = `Checked ${num(checked)} of ${num(bz.groups.length)} records worth a look${bz.shops.length > 1 ? ` in ${plural(read, "shop")}` : ""}, most promising first.`
+    status = `Checked ${num(checked)} of ${num(bz.groups.length)} records worth a look${bz.shops.length > 1 ? ` in ${plural(read, "shop")}` : ""},
+      likeliest bargains first.${unchecked ? ` The rest would take ${huntTime(unchecked)}.` : ""}`
       + (bz.missing.length && read ? ` ${plural(bz.missing.length, "shop")} not read yet.` : "");
   }
   const statusEl = $("#bz-status", el);
@@ -1916,7 +1975,7 @@ function drawBargains(force = false) {
  * Hunt: read the stock of every shop in scope, nearest first (saved stock is reused), and at the
  * same time check the prices of the most promising records read so far, so bargains show up as
  * they're found. Price checks go ahead of stock pages in Discogs' queue, so both move along.
- * The hunt ends when the stock is read and at least HUNT_BATCH prices have been checked.
+ * The hunt goes on until every record worth a look has been checked, or you stop it.
  */
 async function startHunt() {
   if (hunt) return;
@@ -1996,9 +2055,11 @@ async function readStock(h) {
 
 async function huntPrices(h) {
   let guideOff = dg.guidesOff();
+  let sinceLearnt = 0;
   try {
-    while (hunt === h && !h.ctrl.signal.aborted && !(h.stockDone && h.checked >= HUNT_BATCH)) {
-      const g = bestUnchecked();
+    while (hunt === h && !h.ctrl.signal.aborted) {
+      const stale = staleBargain(); // a bargain on an old price: make sure it still is one
+      const g = stale || bestUnchecked();
       if (!g) {
         if (h.stockDone) break;
         await new Promise((resolve) => { h.wake = resolve; }); // until more stock comes in
@@ -2007,7 +2068,8 @@ async function huntPrices(h) {
       h.current = g.items[0].l;
       drawBargains();
       try {
-        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: true }));
+        const maxAge = stale ? dg.DAY_MS : KEEP_MS;
+        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: true, maxAge }));
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401 || err.status === 0) {
@@ -2018,9 +2080,16 @@ async function huntPrices(h) {
         bz.market.set(g.k, {}); // e.g. a release Discogs removed: nothing to compare
       }
       h.checked += 1;
+      sinceLearnt += 1;
       if (dg.guidesOff() !== guideOff) { // no price guide after all: only great copies can be bargains now
         guideOff = dg.guidesOff();
         rankPool();
+        sinceLearnt = Infinity;
+      }
+      // Learn from each price at first, when each one teaches most, then every 10.
+      if (sinceLearnt >= (bz.learned < 50 ? 1 : 10)) {
+        learn();
+        sinceLearnt = 0;
       }
       drawBargains();
     }

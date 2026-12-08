@@ -32,9 +32,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
      the same record are one row, cheapest first.
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
-   - **Tap a cover to hear it.** A 30-second preview from Apple Music plays inside Crate Finder: the
+   - **Tap a cover to hear it.** A 30-second preview from Deezer plays inside Crate Finder: the
      song from your playlist, or a track from the record (for artist matches and bargains). Tap the
-     cover again to stop. Nothing to sign in to. Rare records may not be on Apple Music.
+     cover again to stop. Nothing to sign in to. Rare records may not be on Deezer.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
      Spotify in Settings once, it opens the song in Spotify instead.
@@ -52,10 +52,16 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
 
 5. **Bargains.** Finds records in shops near you that cost well below what they go for on Discogs,
    for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
-   while it does, checks the prices of the most promising records read so far (most wanted on Discogs,
-   from its wantlist counts). Bargains show up as they're found. A hunt ends once the stock is read and
-   at least 120 prices are checked (about 2 minutes for each 120). Tap the tag button on a shop's page for
-   bargains in just that shop.
+   while it does, checks the prices of the records most likely to be bargains. Discogs only gives prices
+   one record at a time (about one a second), so the order matters: the app learns what records go for
+   from every price it checks (from how many people want and have each record, its format and its age),
+   and checks first the copies likely to be furthest under their going rate. Rare records (more people
+   want them than have them) get a look too. Bargains show up as they're found, and the hunt keeps going
+   until every record worth a look is checked, or you tap **Stop hunting**; **Keep hunting** carries on
+   later. Tap the tag button on a shop's page for bargains in just that shop.
+   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's half the going
+     rate or less (and at least a postage off), or, without the price guide, a Mint or Near Mint copy
+     that's the cheapest of 15 or more on Discogs, of a record at least half as many people want as have.
    - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
      same condition usually sells for on Discogs, and by at least half the postage. A worn copy is only a
      bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
@@ -64,7 +70,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    - **Cheapest on Discogs** (without the price guide): copies in VG+ or better that are cheaper than every
      other copy for sale on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy,
      so without the guide the app can't say how much cheaper.
-   Prices are saved for a day, so going back is instant and the next hunt carries on where the last stopped.
+   Checked prices are kept for a week, so going back is instant and each hunt carries on where the last
+   stopped. A bargain found on a price over a day old says when it was checked, and the next hunt checks
+   it again first.
 
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app
 only fetches what's been listed since your last visit.
@@ -91,9 +99,12 @@ only fetches what's been listed since your last visit.
 - **Spotify Development Mode.** The Spotify app ("Vinyl Sync") is in Development Mode, so only the
   Spotify accounts added under *User Management* in the
   [Spotify dashboard](https://developer.spotify.com/dashboard) can sign in (up to 5).
-- **Previews** come from Apple Music, because Spotify no longer gives new apps previews, and its
-  in-browser player doesn't work on phones. **Full songs** need Spotify Premium and a Spotify app that's
-  awake: on an iPhone, open Spotify first if the app says so (iPhones put Spotify to sleep in the background).
+- **Previews** come from Deezer, because Spotify no longer gives new apps previews, and its
+  in-browser player doesn't work on phones. (Apple's iTunes search sends iPhones to the Music app
+  instead of answering.) Deezer's search runs in a sealed-off frame (`deezer.html`), with no way
+  into Crate Finder's storage, because Deezer answers browsers only with a script.
+- **Full songs** need Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
+  first if the app says so (iPhones put Spotify to sleep in the background).
 - Discogs stock can be in the shop's storage or already sold in person. The staff card has the
   catalogue number to ask about.
 
@@ -101,7 +112,7 @@ only fetches what's been listed since your last visit.
 
 Everything runs in your browser. Your Discogs token and Spotify sign-in are stored in this browser's
 local storage and sent only to Discogs and Spotify. When you tap a cover, the record's artist and
-title are sent to Apple's iTunes search to find the preview. (The Discogs token goes in the request address,
+title are sent to Deezer's search to find the preview. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
 and shop locations come from OpenStreetMap.
 
@@ -115,9 +126,12 @@ index.html            page shell
 css/app.css           styles (light and dark)
 js/app.js             screens: map, shop card, results, my shops, settings
 js/match.js           matching Discogs listings to playlist songs (pure, tested)
+js/price.js           "is this a good price?", bargains and must-buys (pure, tested)
+js/value.js           what records go for, learned from checked prices: the hunt's order (pure, tested)
 js/discogs.js         Discogs API: stock, users, rate limiting
 js/spotify.js         Spotify sign-in (PKCE) and playlists
-js/preview.js         30-second previews from Apple Music (iTunes Search API)
+js/preview.js         30-second previews from Deezer
+deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
 js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs
 data/known-shops.json shops already linked to Discogs (so they show without an OpenStreetMap search)
 tools/                find_discogs_links.py (link a city's shops), make_icons.py

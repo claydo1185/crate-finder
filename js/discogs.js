@@ -328,14 +328,19 @@ async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () =>
   return out;
 }
 
+/** Prices change slowly, but a bargain is only shown on prices checked in the last day. */
+export const DAY_MS = 864e5;
+const fresh = (x, maxAge) => (x && Date.now() - x.at < maxAge ? x : undefined);
+
 /**
  * The cheapest copy of a release for sale on Discogs right now, in the given currency (any
- * condition, before postage): {lowest: {value, currency} | null, forSale}. Saved for a day.
+ * condition, before postage): {at, lowest: {value, currency} | null, forSale}. A saved one is used
+ * if it's under maxAge old.
  */
-export async function priceStats(releaseId, currency, { signal, priority = false } = {}) {
+export async function priceStats(releaseId, currency, { signal, priority = false, maxAge = DAY_MS } = {}) {
   const key = `stats:${releaseId}:${currency}`;
-  const hit = await idb.get(key).catch(() => null);
-  if (hit && Date.now() - hit.at < 864e5) return hit;
+  const hit = fresh(await idb.get(key).catch(() => null), maxAge);
+  if (hit) return hit;
   const body = await request(`/marketplace/stats/${encodeURIComponent(releaseId)}`, { curr_abbr: currency }, { signal, priority });
   const low = body.lowest_price;
   const out = { at: Date.now(), lowest: low?.value != null ? { value: low.value, currency: low.currency } : null, forSale: body.num_for_sale ?? 0 };
@@ -358,12 +363,13 @@ export function retryGuides() {
   prefs.del("guideOffAt");
 }
 
-const freshDay = (x) => (x && Date.now() - x.at < 864e5 ? x : undefined);
-
-/** {at, byGrade: {"Mint (M)": {value, currency}, ...}} (empty when Discogs has no guide), or null without seller settings. Saved for a day. */
-export async function priceGuide(releaseId, { signal, priority = false } = {}) {
+/**
+ * {at, byGrade: {"Mint (M)": {value, currency}, ...}} (empty when Discogs has no guide), or null
+ * without seller settings. A saved one is used if it's under maxAge old.
+ */
+export async function priceGuide(releaseId, { signal, priority = false, maxAge = DAY_MS } = {}) {
   const key = `guide:${releaseId}`;
-  const hit = freshDay(await idb.get(key).catch(() => null));
+  const hit = fresh(await idb.get(key).catch(() => null), maxAge);
   if (hit) return hit;
   if (guidesOff()) return null;
   let body;
@@ -387,18 +393,21 @@ export async function priceGuide(releaseId, { signal, priority = false } = {}) {
 
 /**
  * What's known about a release's market without asking Discogs: {guide} when there's a price guide,
- * else {guide, stats} with the cheapest copy. null when it hasn't been checked (in the last day).
+ * else {guide, stats} with the cheapest copy. null when it hasn't been checked in maxAge.
  */
-export async function cachedMarket(releaseId, currency) {
+export async function cachedMarket(releaseId, currency, maxAge = DAY_MS) {
   const [guide, stats] = await Promise.all([
     idb.get(`guide:${releaseId}`).catch(() => null), idb.get(`stats:${releaseId}:${currency}`).catch(() => null),
-  ]).then((xs) => xs.map(freshDay));
+  ]).then((xs) => xs.map((x) => fresh(x, maxAge)));
   if (guide && Object.keys(guide.byGrade).length) return { guide };
   if (!guide && !guidesOff()) return null; // the guide may be there now: ask for it
   return stats ? { guide, stats } : null;
 }
 
-/** A release's market: the price guide if your account gets one, else (or when it's empty) the cheapest copy. */
+/**
+ * A release's market: the price guide if your account gets one, else (or when it's empty) the
+ * cheapest copy. opts.maxAge: how old a saved price may be (a day unless you say).
+ */
 export async function market(releaseId, currency, opts = {}) {
   const guide = await priceGuide(releaseId, opts);
   if (guide && Object.keys(guide.byGrade).length) return { guide };

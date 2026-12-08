@@ -360,11 +360,11 @@ export function parseDiscogsShop(text) {
 }
 
 /**
- * The best Apple Music search result to play as a preview: the song (when song is given), or a
- * track from the record (title): one from the album of that name, or one named like it, as singles
- * are. artist: a name or a list of names. results: iTunes Search API songs
- * {trackName, artistName, collectionName, previewUrl, trackViewUrl}. Ties go to Apple's order.
- * Returns {url, name, artist, link} or null when nothing fits.
+ * The best search result to play as a preview: the song (when song is given), or a track from the
+ * record (title): one from the album of that name, or one named like it, as singles are. artist: a
+ * name or a list of names. results: songs {trackId, trackName, artistName, collectionName,
+ * previewUrl, trackViewUrl} (preview.js puts Deezer's in this shape). Ties go to the search's order.
+ * Returns {id, url, name, artist, link} or null when nothing fits.
  */
 export function pickPreview(results, { song = "", title = "", artist = "" }) {
   const wanted = [].concat(artist).flatMap(artistParts).map(normalize).filter(Boolean);
@@ -379,5 +379,5 @@ export function pickPreview(results, { song = "", title = "", artist = "" }) {
     if (score > bestScore + 1e-9) [best, bestScore] = [r, score];
   }
   if (!best || bestScore < 0.8) return null;
-  return { url: best.previewUrl, name: best.trackName, artist: best.artistName, link: best.trackViewUrl || "" };
+  return { id: best.trackId ?? null, url: best.previewUrl, name: best.trackName, artist: best.artistName, link: best.trackViewUrl || "" };
 }
