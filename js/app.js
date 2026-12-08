@@ -1910,9 +1910,11 @@ function drawBargains(force = false) {
   let bar = null; // a hunt's progress, 0..1
   if (h) {
     const reading = h.reading ? ` · reading ${h.reading.name}'s stock, ${h.pct}%${h.nShops > 1 ? ` (shop ${h.readIdx + 1} of ${h.nShops})` : ""}` : "";
-    const now = dg.limiter.blockedUntil > Date.now() + 1500
-      ? `Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s`
-      : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
+    const until = Math.max(dg.limiter.blockedUntil, h.waiting?.until || 0);
+    const secs = Math.ceil((until - Date.now()) / 1000);
+    const now = h.waiting?.why === "offline" ? `No connection · trying again ${navigator.onLine ? "now" : `in ${secs} s`}`
+      : secs > 1 ? `Discogs asked for a pause · carrying on in ${secs} s`
+        : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
     const left = h.stockDone && unchecked ? ` · ${huntTime(unchecked)} to go` : "";
     status = `${now}… ${plural(found, "bargain")} so far${must ? ` (${num(must)} must-buy)` : ""} · ${num(checked)} of ${num(bz.groups.length)} checked${left}${reading}.`
       + " It carries on while you use the rest of the app.";
@@ -1975,14 +1977,17 @@ async function startHunt() {
   if (hunt) return;
   const h = {
     ctrl: new AbortController(), scope: bz.scope, reading: null, readIdx: 0, nShops: 0, pct: 0,
-    stockDone: false, checked: 0, current: null, wake: null,
+    stockDone: false, checked: 0, current: null, wake: null, waiting: null, fails: 0,
   };
   hunt = h;
   h.ctrl.signal.addEventListener("abort", () => huntNudge(h));
+  // While it waits for Discogs or a connection, count down on screen.
+  const tick = setInterval(() => { if (h.waiting || dg.limiter.blockedUntil > Date.now()) drawBargains(); }, 1000);
   drawBargains(true);
   try {
     await Promise.all([readStock(h), huntPrices(h)]);
   } finally {
+    clearInterval(tick);
     if (hunt === h) hunt = null;
     if (!h.ctrl.signal.aborted) {
       bz.ready = loadPool().then(refreshBargains); // drop records sold since, and sort again
@@ -2003,6 +2008,29 @@ function huntNudge(h) {
   wake?.();
 }
 
+/**
+ * Discogs asking for a pause (or busy), or no connection: the hunt waits and carries on with the
+ * same record or shop. Only your Stop button, or Discogs turning down your token, ends a hunt.
+ */
+const passing = (err) => err.status === 0 || err.status === 429 || err.status >= 500;
+
+/** Wait a while longer each time in a row (20 s, 40 s, 80 s, then 2 minutes), sooner if the connection comes back. False if the hunt was stopped meanwhile. */
+async function huntWait(h) {
+  h.fails += 1;
+  const why = navigator.onLine ? "pause" : "offline";
+  h.waiting = { why, until: Date.now() + Math.min(120e3, 20e3 * 2 ** (h.fails - 1)) };
+  drawBargains();
+  try {
+    while (hunt === h && !h.ctrl.signal.aborted && Date.now() < h.waiting.until) {
+      if (why === "offline" && navigator.onLine) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  } finally {
+    h.waiting = null;
+  }
+  return hunt === h && !h.ctrl.signal.aborted;
+}
+
 async function readStock(h) {
   const list = bargainShops(h.scope);
   h.nShops = list.length;
@@ -2012,7 +2040,7 @@ async function readStock(h) {
       h.pct = 0;
       drawBargains();
       const progress = new Map();
-      try {
+      for (;;) try {
         await Promise.all(shops.linksFor(shop).map((u) => dg.loadInventory(u, {
           signal: h.ctrl.signal,
           needWants: true,
@@ -2033,6 +2061,8 @@ async function readStock(h) {
         })));
         huntFailed.delete(shop.key);
         bz.missing = bz.missing.filter((s) => s.key !== shop.key);
+        h.fails = 0;
+        break;
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401) {
@@ -2040,7 +2070,12 @@ async function readStock(h) {
           h.ctrl.abort();
           return;
         }
+        if (passing(err)) {
+          if (await huntWait(h)) continue; // and read this shop again
+          return;
+        }
         huntFailed.set(shop.key, err.status === 403 ? "Discogs won't show its stock." : "couldn't read its stock.");
+        break;
       }
     }
   } finally {
@@ -2070,13 +2105,18 @@ async function huntPrices(h) {
         bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: huntPriority, maxAge }));
       } catch (err) {
         if (err.name === "AbortError") return;
-        if (err.status === 401 || err.status === 0) {
+        if (err.status === 401) {
           toast(err.message);
           h.ctrl.abort();
           return;
         }
+        if (passing(err)) {
+          if (await huntWait(h)) continue; // and check this record again
+          return;
+        }
         bz.market.set(g.k, {}); // e.g. a release Discogs removed: nothing to compare
       }
+      h.fails = 0;
       h.checked += 1;
       sinceLearnt += 1;
       if (dg.guidesOff() !== guideOff) { // no price guide after all: only great copies can be bargains now
