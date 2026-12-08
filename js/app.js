@@ -326,6 +326,9 @@ function onAccountsClick(e) {
   if (act === "clear") {
     idb.clear().then(() => {
       indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+      shopCounts.clear();
+      prefs.del("shopCounts");
+      dg.forgetSavedTimes();
       toast("Cleared.");
     });
   }
@@ -1423,7 +1426,9 @@ document.addEventListener("keydown", (e) => {
 // My shops
 
 const NEAR_M = 30_000; // "shops near you": within 30 km
-const shopCounts = new Map(); // shop key -> {sig, at, records, artists}
+// shop key -> {sig, at, records, artists}. Saved, so My shops shows the last counts straight away.
+const shopCounts = new Map(Object.entries(prefs.get("shopCounts", {}) || {}));
+let shopsUpdating = false; // My shops is checking whether any counts changed
 let shopIdx = null; // your playlists, for counting
 let shopIdxError = "";
 let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
@@ -1440,29 +1445,51 @@ function nearShops() {
     .sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b)); // check the nearest first
 }
 
+/** A short fingerprint of a string (FNV-1a), to keep saved signatures small. */
+function fingerprint(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+function saveShopCounts() {
+  const linked = new Set(linkedShops().map((s) => s.key));
+  prefs.set("shopCounts", Object.fromEntries([...shopCounts].filter(([k, n]) => linked.has(k) && n.records != null)));
+}
+
 /**
  * How many records from your playlists a shop has, from its saved stock: the same number as its
- * "All playlists" chip (in the format you've chosen). Remembered until the stock or playlists change.
+ * "All playlists" chip (in the format you've chosen). Remembered (across visits too) until the
+ * stock, your playlists or the format change; then the stock is read and matched again.
+ * Returns true if the count changed.
  */
 async function countShop(shop) {
-  const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
+  const users = shops.linksFor(shop).map((u) => u.toLowerCase());
+  const format = currentFormat();
+  const old = shopCounts.get(shop.key);
+  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${format}|${ats.join(",")}`);
+  if (!shopIdx) return false; // can't count without your playlists: keep showing the last counts
+  const known = users.map((u) => dg.savedAt(u));
+  if (known.every(Boolean) && old?.sig === sigOf(known) && old.records != null) return false; // nothing changed
+  const invs = await Promise.all(users.map((u) => idb.get(`inv:${u}`).catch(() => null)));
+  invs.forEach((inv, i) => dg.noteSaved(users[i], inv?.listings ? inv.at : 0)); // stock saved before this was noted
   const have = invs.filter((inv) => inv?.listings);
   if (!have.length) {
-    shopCounts.delete(shop.key);
-    return;
+    if (!shopCounts.delete(shop.key)) return false;
+    saveShopCounts();
+    return true;
   }
-  const at = Math.min(...have.map((inv) => inv.at));
-  const format = currentFormat();
-  const sig = `${shopIdx?.key}|${format}|${have.map((inv) => inv.at).join(",")}`;
-  if (shopCounts.get(shop.key)?.sig === sig) return;
-  const out = { sig, at, records: null, artists: null };
-  if (shopIdx) {
-    const fits = (l) => inFormat(l.format, format);
-    const { records, artists } = summarize(matchInventory(have.flatMap((inv) => inv.listings), shopIdx.index));
-    out.records = groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing).length;
-    out.artists = artists.reduce((n, g) => n + g.listings.filter(fits).length, 0);
-  }
-  shopCounts.set(shop.key, out);
+  const sig = sigOf(invs.map((inv) => (inv?.listings ? inv.at : 0)));
+  if (old?.sig === sig && old.records != null) return false;
+  const fits = (l) => inFormat(l.format, format);
+  const { records, artists } = summarize(matchInventory(have.flatMap((inv) => inv.listings), shopIdx.index));
+  shopCounts.set(shop.key, {
+    sig, at: Math.min(...have.map((inv) => inv.at)),
+    records: groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing).length,
+    artists: artists.reduce((n, g) => n + g.listings.filter(fits).length, 0),
+  });
+  saveShopCounts();
+  return true;
 }
 
 async function renderShops() {
@@ -1475,7 +1502,8 @@ async function renderShops() {
     <p id="shops-status" class="status muted small"></p>
     <ul id="shops-list" class="shop-list"></ul>
     <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>`);
-  drawMyShops();
+  shopsUpdating = true;
+  drawMyShops(); // the counts from last time, straight away
   try {
     shopIdx = await getIndex();
     shopIdxError = "";
@@ -1483,10 +1511,14 @@ async function renderShops() {
     shopIdx = null;
     shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
   }
-  for (const s of linkedShops()) {
-    await countShop(s);
+  // Then whatever changed since (new stock, playlists or format), nearest first.
+  const list = linkedShops().sort((a, b) => (here ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
+  for (const s of list) {
+    if (route.name !== "shops") break; // counted next time
+    if (await countShop(s)) drawMyShops();
     await new Promise((ok) => setTimeout(ok)); // keep the screen responsive
   }
+  shopsUpdating = false;
   drawMyShops();
 }
 
@@ -1521,7 +1553,7 @@ function drawMyShops(force = false) {
   const status = $("#shops-status", el);
   status.textContent = c
     ? `Checking ${c.list[c.i]?.name || ""}… ${c.pct}% · shop ${c.i + 1} of ${c.list.length}. Keep this screen open.`
-    : shopIdxError || (shopIdx ? "" : "Reading your playlists…");
+    : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : "");
   status.hidden = !status.textContent;
 
   const rows = html`${list.length ? list.map((s) => {
@@ -1625,9 +1657,15 @@ $("#view-shops").addEventListener("click", (e) => {
 
 const HUNT_BATCH = 120; // price checks per hunt: about 2 minutes at Discogs' pace
 const MARKETS_READ = 3000; // saved price checks to look up when the screen opens
+const FRESH_MS = 1800; // how long a bargain just found glows (the "found" animation in app.css)
 const SELLER_SETTINGS = "https://www.discogs.com/settings/seller";
-const bz = { scope: "", shops: [], pool: [], missing: [], present: new Set(), groups: [], market: new Map(), byKey: new Map(), head: "", list: "" };
-let hunt = null; // while hunting: {ctrl, scope, phase: "stock" | "prices", i, n, pct, shop}
+const bz = {
+  scope: "", shops: [], missing: [], present: new Set(),
+  pool: [], seen: new Set(), // the stock read so far: [{l, shop}], and which listings are in it
+  groups: [], groupMap: new Map(), // records worth a price check, one per release and currency
+  market: new Map(), byKey: new Map(), shown: new Map(), head: "", list: "", ready: Promise.resolve(), // shown: key -> when first drawn
+};
+let hunt = null; // while hunting: {ctrl, scope, reading, readIdx, nShops, pct, stockDone, checked, current, wake}
 const huntFailed = new Map(); // shop key -> why its stock couldn't be read
 let bzRetry = 0;
 
@@ -1638,43 +1676,76 @@ function bargainShops(scope) {
   return s && shops.isLinked(s) ? [s] : [];
 }
 
+/** Add listings to the pool (each once). group: also add them to the records worth checking. */
+function poolAdd(items, group = true) {
+  const fresh = [];
+  for (const item of items) {
+    const k = `${item.l.seller}:${item.l.id}`;
+    if (bz.seen.has(k)) continue;
+    bz.seen.add(k);
+    bz.pool.push(item);
+    fresh.push(item);
+    if (huntScore(item.l)) {
+      const { kind, size } = formatKind(item.l.format);
+      bz.present.add(kind);
+      if (size) bz.present.add(size);
+    }
+  }
+  if (group) groupAdd(fresh);
+  return fresh.length;
+}
+
 /** The saved stock of the shops in scope, with wantlist counts (older saved stock doesn't count). No requests. */
 async function loadPool() {
   const list = bargainShops(bz.scope);
-  const pool = [];
-  const missing = [];
+  Object.assign(bz, { shops: list, missing: [], present: new Set(), pool: [], seen: new Set() });
   for (const shop of list) {
     const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
     const good = invs.filter((inv) => inv?.listings && (inv.v || 1) >= 2);
-    if (good.length < invs.length) missing.push(shop);
-    for (const inv of good) for (const l of inv.listings) pool.push({ l, shop });
+    if (good.length < invs.length) bz.missing.push(shop);
+    for (const inv of good) poolAdd(inv.listings.map((l) => ({ l, shop })), false);
   }
-  Object.assign(bz, { shops: list, pool, missing });
-  bz.present = formatsPresent(pool.filter(({ l }) => huntScore(l)).map(({ l }) => l));
 }
 
-/** Records worth a price check, most promising first, one per release and currency: [{k, id, cur, items, score}]. */
-function rankPool() {
+/** Add pool items to the records worth a price check (in the format you've chosen). */
+function groupAdd(items) {
   const format = currentFormat();
   const grades = dg.guidesOff() ? CHEAPEST_GRADES : HUNT_GRADES;
-  const groups = new Map();
-  for (const item of bz.pool) {
+  for (const item of items) {
     const { l } = item;
     if (!inFormat(l.format, format)) continue;
     const score = huntScore(l, grades);
     if (!score) continue;
     const k = `${l.releaseId}:${l.price.currency}`;
-    let g = groups.get(k);
-    if (!g) groups.set(k, (g = { k, id: l.releaseId, cur: l.price.currency, items: [], score: 0 }));
+    let g = bz.groupMap.get(k);
+    if (!g) {
+      g = { k, id: l.releaseId, cur: l.price.currency, items: [], score: 0 };
+      bz.groupMap.set(k, g);
+      bz.groups.push(g);
+    }
     g.items.push(item);
     g.score = Math.max(g.score, score);
   }
-  return [...groups.values()].sort((a, b) => b.score - a.score);
+}
+
+/** All the records worth a price check, most promising first. */
+function rankPool() {
+  bz.groupMap = new Map();
+  bz.groups = [];
+  groupAdd(bz.pool);
+  bz.groups.sort((a, b) => b.score - a.score);
+}
+
+/** The most promising record not checked yet, from the stock read so far. */
+function bestUnchecked() {
+  let best = null;
+  for (const g of bz.groups) if (!bz.market.get(g.k) && (!best || g.score > best.score)) best = g;
+  return best;
 }
 
 /** Rank the records again and look up the prices already checked (saved for a day). */
 async function refreshBargains() {
-  bz.groups = rankPool();
+  rankPool();
   const todo = bz.groups.slice(0, MARKETS_READ).filter((g) => !bz.market.has(g.k));
   for (let i = 0; i < todo.length; i += 200) {
     await Promise.all(todo.slice(i, i + 200).map(async (g) => bz.market.set(g.k, await dg.cachedMarket(g.id, g.cur))));
@@ -1688,16 +1759,18 @@ async function renderBargains() {
   if (hunt && hunt.scope !== scope) stopHunt();
   bz.scope = scope;
   bz.head = bz.list = "";
+  bz.shown = new Map();
   for (const [k, m] of bz.market) if (!m) bz.market.delete(k); // prices checked elsewhere since
   render($("#view-bargains"), html`
     <header class="page-head"><h1>Bargains</h1><div id="bz-scope"></div></header>
     <div id="bz-head"></div>
-    <p id="bz-status" class="status muted small"></p>
+    <div id="bz-status" class="status muted small"></div>
     <div id="bz-tip"></div>
     <div id="bz-list"></div>`);
   drawBargains(true);
-  await loadPool();
-  await refreshBargains();
+  if (hunt) return; // a hunt is filling in the pool: keep it
+  bz.ready = loadPool().then(refreshBargains);
+  await bz.ready;
 }
 
 /** What's been found among the records checked so far. */
@@ -1721,7 +1794,7 @@ function bargainsFound() {
 
 const about = (p) => price({ value: p.value >= 20 ? Math.round(p.value) : p.value, currency: p.currency });
 
-function bargainRow(item, showShop) {
+function bargainRow(item, showShop, fresh = false) {
   const { l, shop, v } = item;
   const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
@@ -1729,7 +1802,7 @@ function bargainRow(item, showShop) {
     ? html`<span class="why">Usually ${about(v.worth)}${where}</span>`
     : html`<span class="why">Cheapest of ${num(v.forSale)} on Discogs${where}</span>`;
   const tag = html`<small class="deal good">${v.kind === "below" ? `${Math.round(v.saving * 100)}% less` : "cheapest"}</small>`;
-  return listingRow(l, why, [], tag);
+  return fresh ? html`<div class="fresh">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
 }
 
 /** The bargain in words, for the staff card. */
@@ -1774,12 +1847,15 @@ function drawBargains(force = false) {
   const found = below.length + cheapest.length;
   const failed = bz.shops.filter((s) => huntFailed.has(s.key)).map((s) => `${s.name}: ${huntFailed.get(s.key)}`);
   let status;
-  if (h && dg.limiter.blockedUntil > Date.now() + 1500) {
-    status = `Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s…`;
-  } else if (h?.phase === "stock") {
-    status = `Reading ${h.shop?.name || "the shop"}'s stock… ${h.pct}%${h.n > 1 ? ` · shop ${h.i + 1} of ${h.n}` : ""}. Keep this screen open.`;
-  } else if (h) {
-    status = `Checking prices ${num(h.i)} of ${num(h.n)} · ${plural(found, "bargain")} so far. Keep this screen open.`;
+  let bar = null; // a hunt's progress, 0..1
+  if (h) {
+    const reading = h.reading ? ` · reading ${h.reading.name}'s stock, ${h.pct}%${h.nShops > 1 ? ` (shop ${h.readIdx + 1} of ${h.nShops})` : ""}` : "";
+    const now = dg.limiter.blockedUntil > Date.now() + 1500
+      ? `Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s`
+      : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
+    status = `${now}… ${plural(found, "bargain")} so far · ${plural(h.checked, "price")} checked${reading}. Keep this screen open.`;
+    const stock = h.stockDone ? 1 : (h.readIdx + h.pct / 100) / Math.max(1, h.nShops);
+    bar = Math.min(stock, h.checked / HUNT_BATCH); // done when the stock is read and the batch checked
   } else if (!bz.shops.length) {
     status = bz.scope ? "This shop isn't linked to Discogs." : "No shops yet. Tap a shop on the map to link it.";
   } else if (!bz.pool.length) {
@@ -1791,8 +1867,8 @@ function drawBargains(force = false) {
       + (bz.missing.length && read ? ` ${plural(bz.missing.length, "shop")} not read yet.` : "");
   }
   const statusEl = $("#bz-status", el);
-  statusEl.textContent = [status, ...failed].join(" ");
-  statusEl.hidden = !statusEl.textContent;
+  render(statusEl, html`${bar != null ? html`<div class="progress"><span style="width:${Math.max(3, Math.round(bar * 100))}%"></span></div>` : ""}
+    <p>${[status, ...failed].join(" ")}</p>`);
 
   const tip = guideOff ? html`<div class="tip"><b>For prices by condition, fill in your Discogs seller settings.</b>
     Discogs only shares its price guide (what copies in each condition sell for) with accounts that have seller settings.
@@ -1809,17 +1885,19 @@ function drawBargains(force = false) {
   bz.byKey = new Map([...below, ...cheapest].map((item) => [`${item.l.seller}:${item.l.id}`, item]));
   bz.playTargets = new Map([...bz.byKey].map(([k, { l }]) => [k, { title: l.title, artist: l.artist }]));
   const showShop = bz.shops.length > 1;
+  // Found during this hunt in the last couple of seconds: it glows (redraws keep it until it's done).
+  const isNew = (item) => !!h && Date.now() - (bz.shown.get(`${item.l.seller}:${item.l.id}`) ?? Date.now()) < FRESH_MS;
   const list = html`
     ${below.length ? html`<section class="results">
       <h2>Well below the going rate <span class="count">${below.length}</span></h2>
-      ${below.slice(0, 100).map((item) => bargainRow(item, showShop))}
+      ${below.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
     ${cheapest.length ? html`<section class="results">
       <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
       <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.</p>
-      ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop))}
+      ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
-    ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting…</p>`
+    ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting. Bargains show up here as they're found.</p>`
       : checked ? html`<p class="empty">No bargains among the records checked so far.</p>` : ""}`;
   const listSig = fmt(list);
   if (listSig !== bz.list) {
@@ -1828,31 +1906,63 @@ function drawBargains(force = false) {
       return;
     }
     $("#bz-list", el).innerHTML = bz.list = listSig;
+    const now = Date.now();
+    for (const k of bz.byKey.keys()) if (!bz.shown.has(k)) bz.shown.set(k, h ? now : 0);
+    if (h) setTimeout(() => drawBargains(), FRESH_MS + 50); // and stops glowing
   }
 }
 
 /**
- * Hunt: read the stock of every shop in scope (saved stock is reused), then check the prices of the
- * most promising records not checked yet, HUNT_BATCH at a time.
+ * Hunt: read the stock of every shop in scope, nearest first (saved stock is reused), and at the
+ * same time check the prices of the most promising records read so far, so bargains show up as
+ * they're found. Price checks go ahead of stock pages in Discogs' queue, so both move along.
+ * The hunt ends when the stock is read and at least HUNT_BATCH prices have been checked.
  */
 async function startHunt() {
   if (hunt) return;
-  const h = { ctrl: new AbortController(), scope: bz.scope, phase: "stock", i: 0, n: 0, pct: 0, shop: null };
+  await bz.ready;
+  if (hunt) return;
+  const h = {
+    ctrl: new AbortController(), scope: bz.scope, reading: null, readIdx: 0, nShops: 0, pct: 0,
+    stockDone: false, checked: 0, current: null, wake: null,
+  };
   hunt = h;
-  const signal = h.ctrl.signal;
-  const list = bargainShops(h.scope);
-  h.n = list.length;
+  h.ctrl.signal.addEventListener("abort", () => huntNudge(h));
   drawBargains(true);
   try {
-    for (h.i = 0; h.i < list.length; h.i += 1) {
-      const shop = (h.shop = list[h.i]);
+    await Promise.all([readStock(h), huntPrices(h)]);
+  } finally {
+    if (hunt === h) hunt = null;
+    if (!h.ctrl.signal.aborted) {
+      bz.ready = loadPool().then(refreshBargains); // drop records sold since, and sort again
+      await bz.ready;
+    } else drawBargains(true);
+  }
+}
+
+/** Wake the price checker: there's new stock to look at (or the hunt is over). */
+function huntNudge(h) {
+  const wake = h.wake;
+  h.wake = null;
+  wake?.();
+}
+
+async function readStock(h) {
+  const list = bargainShops(h.scope);
+  h.nShops = list.length;
+  try {
+    for (h.readIdx = 0; h.readIdx < list.length && hunt === h; h.readIdx += 1) {
+      const shop = (h.reading = list[h.readIdx]);
       h.pct = 0;
       drawBargains();
       const progress = new Map();
       try {
         await Promise.all(shops.linksFor(shop).map((u) => dg.loadInventory(u, {
-          signal,
+          signal: h.ctrl.signal,
           needWants: true,
+          onBatch: (batch) => {
+            if (hunt === h && poolAdd(batch.map((l) => ({ l, shop })))) huntNudge(h);
+          },
           onProgress: (p) => {
             progress.set(u, p);
             let loaded = 0, total = 0;
@@ -1865,45 +1975,57 @@ async function startHunt() {
           },
         })));
         huntFailed.delete(shop.key);
+        bz.missing = bz.missing.filter((s) => s.key !== shop.key);
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401) {
           toast(err.message);
+          h.ctrl.abort();
           return;
         }
         huntFailed.set(shop.key, err.status === 403 ? "Discogs won't show its stock." : "couldn't read its stock.");
       }
     }
-    if (hunt !== h) return;
-    await loadPool();
-    await refreshBargains();
-
-    const next = () => bz.groups.find((g) => !bz.market.get(g.k));
-    const left = () => bz.groups.filter((g) => !bz.market.get(g.k)).length;
-    Object.assign(h, { phase: "prices", i: 0, n: Math.min(HUNT_BATCH, left()) });
+  } finally {
+    h.reading = null;
+    h.stockDone = true;
+    huntNudge(h);
     drawBargains();
-    const guideOff = dg.guidesOff();
-    for (let g = next(); g && h.i < h.n && hunt === h; g = next()) {
+  }
+}
+
+async function huntPrices(h) {
+  let guideOff = dg.guidesOff();
+  try {
+    while (hunt === h && !h.ctrl.signal.aborted && !(h.stockDone && h.checked >= HUNT_BATCH)) {
+      const g = bestUnchecked();
+      if (!g) {
+        if (h.stockDone) break;
+        await new Promise((resolve) => { h.wake = resolve; }); // until more stock comes in
+        continue;
+      }
+      h.current = g.items[0].l;
+      drawBargains();
       try {
-        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal }));
+        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: true }));
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401 || err.status === 0) {
           toast(err.message);
-          break;
+          h.ctrl.abort();
+          return;
         }
         bz.market.set(g.k, {}); // e.g. a release Discogs removed: nothing to compare
       }
-      h.i += 1;
+      h.checked += 1;
       if (dg.guidesOff() !== guideOff) { // no price guide after all: only great copies can be bargains now
-        bz.groups = rankPool();
-        h.n = Math.min(h.n, h.i + left());
+        guideOff = dg.guidesOff();
+        rankPool();
       }
       drawBargains();
     }
   } finally {
-    if (hunt === h) hunt = null;
-    drawBargains(true);
+    h.current = null;
   }
 }
 

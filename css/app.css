@@ -515,6 +515,16 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #bz-head .wide { margin-bottom: 8px; }
 #bz-status { white-space: normal; }
+#bz-status p { margin: 0; }
+#bz-status .progress { margin-bottom: 6px; }
+/* A bargain just found during a hunt slides in and glows for a moment. */
+.fresh .item { animation: found 1.8s ease-out; }
+@keyframes found {
+  from { opacity: 0; transform: translateY(-6px); box-shadow: 0 0 0 2px var(--ok); }
+  25% { opacity: 1; transform: none; box-shadow: 0 0 0 2px var(--ok); }
+  to { box-shadow: 0 0 0 2px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .fresh .item { animation: none; } }
 #bz-tip .tip { margin: 0 0 12px; }
 .tip-links { display: block; margin-top: 6px; }
 .results .sub { margin: -6px 0 8px; }

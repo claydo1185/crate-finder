@@ -264,6 +264,7 @@ async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () =>
   const save = async (value) => {
     try {
       await idb.set(key, value);
+      noteSaved(seller, value.at);
     } catch (err) {
       console.warn("Couldn't cache stock", err); // storage full: still works, just not cached
     }
@@ -404,7 +405,27 @@ export async function market(releaseId, currency, opts = {}) {
   return { guide, stats: await priceStats(releaseId, currency, opts) };
 }
 
+/**
+ * When each seller's stock was last saved, kept small and apart from the stock itself, so a screen
+ * can tell whether a shop's stock changed without reading all of it.
+ */
+export function savedAt(seller) {
+  return prefs.get("invAt", {})?.[seller.toLowerCase()] || 0;
+}
+
+export function noteSaved(seller, at) {
+  const all = prefs.get("invAt", {}) || {};
+  if (at) all[seller.toLowerCase()] = at;
+  else delete all[seller.toLowerCase()];
+  prefs.set("invAt", all);
+}
+
+export function forgetSavedTimes() {
+  prefs.del("invAt");
+}
+
 export async function forgetInventory(seller) {
+  noteSaved(seller, 0);
   await idb.del(`inv:${seller.toLowerCase()}`);
 }
 

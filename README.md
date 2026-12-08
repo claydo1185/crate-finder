@@ -45,14 +45,17 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      more and still be fair: by the postage you'd pay online, plus up to 60% for Mint, 40% for Near
      Mint or 15% for VG+. The card says what the cheapest copy costs, and when the condition made it fair.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
-   has, with the best bet first. **Check all shops near you** (within 30 km) reads each shop's stock
+   has, with the best bet first. It shows the last counts straight away, and only reads a shop's stock
+   again when it, your playlists or the format have changed. **Check all shops near you** (within 30 km) reads each shop's stock
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
 5. **Bargains.** Finds records in shops near you that cost well below what they go for on Discogs,
-   for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, then checks the prices
-   of the records most wanted on Discogs (from its wantlist counts), most promising first, 120 at a time
-   (about 2 minutes). Tap the tag button on a shop's page for bargains in just that shop.
+   for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
+   while it does, checks the prices of the most promising records read so far (most wanted on Discogs,
+   from its wantlist counts). Bargains show up as they're found. A hunt ends once the stock is read and
+   at least 120 prices are checked (about 2 minutes for each 120). Tap the tag button on a shop's page for
+   bargains in just that shop.
    - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
      same condition usually sells for on Discogs, and by at least half the postage. A worn copy is only a
      bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
