@@ -665,9 +665,18 @@ export async function priceStats(releaseId, currency, { signal, priority = false
 // by a fixed ladder for condition. Bargains' "Biggest discount" uses it to order bargains found.
 const GUIDE_KEEP_MS = 7 * DAY_MS;
 
-/** True when your account had no price guide in the last day, so don't ask for it. */
+// When your account last had no price guide. (Not "guideOffAt": phones may have that from before you
+// filled in your seller settings, from an earlier version that used the guide.)
+const GUIDES_OFF = "guidesOffAt";
+
+/** True when your account had no price guide in the last hour, so don't ask for it. */
 export function guidesOff() {
-  return Date.now() - prefs.get("guideOffAt", 0) < DAY_MS;
+  return Date.now() - prefs.get(GUIDES_OFF, 0) < 3600e3;
+}
+
+/** Ask for price guides again now (e.g. you've just filled in your seller settings). */
+export function retryGuides() {
+  prefs.del(GUIDES_OFF);
 }
 
 /**
@@ -684,7 +693,7 @@ export async function priceGuide(releaseId, { signal, priority = false } = {}) {
     body = await request(`/marketplace/price_suggestions/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
   } catch (err) {
     if (err.status === 404 && /seller settings/i.test(err.message)) {
-      prefs.set("guideOffAt", Date.now());
+      prefs.set(GUIDES_OFF, Date.now());
       return null;
     }
     if (err.status === 404) return { at: Date.now(), byGrade: {} }; // e.g. a release Discogs removed

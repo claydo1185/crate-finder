@@ -299,7 +299,8 @@ async function renderAccounts(el, setup) {
         <p class="muted">Shop stock is saved for a week so the next visit is instant.</p>
         <button class="link" data-act="clear" type="button">Clear saved shop stock and playlists</button>
       </section>
-      <p class="muted small about">Crate Finder uses the Discogs and Spotify APIs and map data from OpenStreetMap. It isn't made by Discogs or Spotify. Your keys stay in this browser.</p>`}
+      <p class="muted small about">Crate Finder uses the Discogs and Spotify APIs and map data from OpenStreetMap. It isn't made by Discogs or Spotify. Your keys stay in this browser.${
+        runningDate ? ` This version was published ${new Date(runningDate).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>`}
   `);
 
   if (spotifyOk && !list) {
@@ -1906,6 +1907,9 @@ const bargainSort = () => (prefs.get("bargainSort", "best") === "discount" ? "di
  * the cheapest, so that can't be the discount.)
  */
 const discountKnown = (cheapest) => cheapest.length > 0 && !dg.guidesOff();
+const guideHelp = html` Biggest discount uses Discogs' price guide, which Discogs only gives accounts with
+  <a href="https://www.discogs.com/settings/seller" target="_blank" rel="noopener">seller settings</a> filled in.
+  Once they are, choose Biggest discount again.`;
 
 /** "AUD:SEK" when a copy's price needs converting to the guide's currency (your Discogs one), else "". */
 function rateKey(l) {
@@ -2058,7 +2062,7 @@ function drawBargains(force = false) {
   const head = html`
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
-    ${discountKnown(cheapest) ? html`<div class="sortbar">
+    ${cheapest.length ? html`<div class="sortbar">
       <label for="bz-sort" class="muted small">Sort by</label>
       <select id="bz-sort" data-bz-sort class="${bargainSort() !== "best" ? "on" : ""}">
         <option value="best" ${bargainSort() === "best" ? html`selected` : ""}>Best first</option>
@@ -2119,7 +2123,8 @@ function drawBargains(force = false) {
       <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
       <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.${
         cheapest.some((x) => ungraded(x.l)) ? " Shops' own webshops don't list the condition of second-hand records: those say so." : ""}${
-        bargainSort() === "discount" && discountKnown(cheapest) ? html` Biggest discount on Discogs' price guide for the copy's condition first
+        bargainSort() === "discount" && dg.guidesOff() ? guideHelp
+        : bargainSort() === "discount" && discountKnown(cheapest) ? html` Biggest discount on Discogs' price guide for the copy's condition first
           (from past sales: it runs high, so the discounts look big). Ones without a guide price come after.${
           guidesLeft ? html` <span class="spinner"></span> Getting the price guide for ${plural(guidesLeft, "more bargain")}.` : ""}` : ""}</p>
       ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
@@ -2422,6 +2427,7 @@ $("#view-bargains").addEventListener("click", (e) => {
 $("#view-bargains").addEventListener("change", (e) => {
   if (e.target.matches("[data-bz-sort]")) {
     prefs.set("bargainSort", e.target.value);
+    if (e.target.value === "discount") dg.retryGuides(); // maybe you've filled in your seller settings since
     drawBargains(true);
     return;
   }
@@ -2438,6 +2444,7 @@ $("#view-bargains").addEventListener("change", (e) => {
 
 const appBase = new URL(".", location.href).href;
 let runningVersion = null; // file -> its ETag (or date) in the version this page is running
+let runningDate = null; // when the version this page is running was published
 let lastUpdateCheck = 0;
 
 function appFiles() {
@@ -2473,6 +2480,13 @@ async function checkForUpdate() {
 
 async function startUpdateChecks() {
   runningVersion = await fileVersions("force-cache"); // the copies this page was loaded from
+  try {
+    const res = await fetch(new URL("js/app.js", appBase), { cache: "force-cache" });
+    const at = Date.parse(res.headers.get("last-modified") || "");
+    if (at) runningDate = at;
+  } catch {
+    /* offline */
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") checkForUpdate();
   });
