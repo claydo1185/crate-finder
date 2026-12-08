@@ -6,6 +6,7 @@ import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
   FORMATS, formatKind, inFormat,
 } from "./match.js";
+import { priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES } from "./price.js";
 import { prefs, idb } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -25,6 +26,27 @@ const render = (el, h) => { el.innerHTML = fmt(h); };
 const safeUrl = (u) => (/^https:\/\//i.test(u || "") ? u : "");
 const num = (n) => (n ?? 0).toLocaleString();
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+// Know when your finger is on the screen or it's still scrolling, so lists that are filling in
+// don't move under it (see renderResults and drawMyShops).
+const touch = { down: false, scrolledAt: 0 };
+const busy = () => touch.down || Date.now() - touch.scrolledAt < 700;
+document.addEventListener("pointerdown", (e) => {
+  touch.down = true;
+  if (run && e.target.closest?.("#view-results .chips")) run.chipsHeld = true;
+}, { capture: true, passive: true });
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(type, () => {
+    if (!touch.down) return;
+    touch.down = false;
+    if (run) scheduleRender(run);
+    if (route.name === "shops") drawMyShops();
+  }, { passive: true });
+}
+document.addEventListener("scroll", (e) => {
+  touch.scrolledAt = Date.now();
+  if (run && e.target.matches?.("#view-results .chips")) run.chipsHeld = true;
+}, { capture: true, passive: true });
 
 let toastTimer;
 function toast(message, ms = 3500) {
@@ -151,6 +173,7 @@ async function onRoute() {
     a.classList.toggle("on", a.dataset.tab === route.name || (route.name === "results" && a.dataset.tab === "shops"));
   }
   if (route.name !== "map") closeSheet();
+  if (route.name !== "shops") stopShopCheck();
   if (route.name === "map") showMap();
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
@@ -653,7 +676,7 @@ async function openResults(key) {
   const r = {
     shop, users, ctrl: new AbortController(), idx: null, pending: [],
     acc: { records: [], artists: new Map(), seen: new Set() },
-    progress: new Map(), filter: "all", stage: "Reading your playlists…", error: "", listings: new Map(),
+    progress: new Map(), filter: "all", stage: "Reading your playlists…", error: "", listings: new Map(), prices: new Map(),
     sellers: new Map(), started: Date.now(),
   };
   run = r;
@@ -699,6 +722,59 @@ async function openResults(key) {
   }
   r.done = true;
   scheduleRender(r);
+  if (!r.error && r.idx) checkPrices(r);
+}
+
+/**
+ * "Is this a good price?" for the records on your playlists: once the stock is in, look up the
+ * cheapest copy of each on Discogs (one request each, saved for a day).
+ */
+async function checkPrices(r) {
+  const todo = new Map(); // release -> currency
+  for (const m of summarize(r.acc).records) {
+    const l = m.listing;
+    if (l.releaseId && l.price?.currency && !r.prices.has(l.releaseId)) todo.set(l.releaseId, l.price.currency);
+  }
+  r.priceCheck = { done: 0, total: todo.size };
+  for (const [id, currency] of todo) {
+    if (run !== r) return;
+    try {
+      r.prices.set(id, await dg.priceStats(id, currency, { signal: r.ctrl.signal }));
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      r.prices.set(id, null);
+      if (err.status === 401 || err.status === 0) break; // no point carrying on
+    }
+    r.priceCheck.done += 1;
+    scheduleRender(r);
+  }
+  r.priceCheck.done = r.priceCheck.total;
+  scheduleRender(r);
+}
+
+const DEAL_TAG = { good: "good price", fair: "fair price", high: "pricey" };
+
+/** The small price tag on a row, once its price has been checked. */
+function dealTag(r, l) {
+  const v = priceVerdict(l.price, r.prices.get(l.releaseId), l.condition);
+  return v ? html`<small class="deal ${v.level}">${DEAL_TAG[v.level]}</small>` : "";
+}
+
+/** The price check in words, for the staff card. */
+function dealText(l, stats) {
+  if (stats === undefined) return html`<span class="muted">Checking Discogs…</span>`;
+  if (stats === null) return html`<span class="muted">Couldn't check Discogs just now.</span>`;
+  const v = priceVerdict(l.price, stats, l.condition);
+  if (!v) return html`<span class="muted">No other copies for sale on Discogs.</span>`;
+  const n = v.forSale > 1 ? `${num(v.forSale)} for sale` : "";
+  if (v.level === "good") {
+    return html`<b class="deal good">Good price</b> · ${v.forSale > 1 ? `the cheapest of ${n} on Discogs` : "the only copy for sale on Discogs"}`;
+  }
+  const grade = gradeOf(l.condition);
+  const verdict = v.level === "fair" ? (v.grade ? `Fair price for a ${GRADE_NAMES[v.grade]} copy` : "Fair price")
+    : CONDITION_PREMIUM[grade] ? `Pricey, even for a ${GRADE_NAMES[grade]} copy` : "Pricey";
+  return html`<b class="deal ${v.level}">${verdict}</b> · the cheapest on Discogs is ${price(v.lowest)} plus postage,
+    in any condition${n ? ` (${n})` : ""}`;
 }
 
 let renderQueued = false;
@@ -776,7 +852,7 @@ function groupCopies(listings, keyOf = (l) => l) {
   return [...groups.values()];
 }
 
-function listingRow(l, extra = "", copies = []) {
+function listingRow(l, extra = "", copies = [], deal = "") {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
   return html`<button class="item" type="button" data-listing="${l.seller}:${l.id}">
     ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
@@ -786,7 +862,7 @@ function listingRow(l, extra = "", copies = []) {
       <span class="m">${meta}</span>
       ${extra}
     </span>
-    <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small></span>
+    <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small>${deal}</span>
   </button>`;
 }
 
@@ -840,14 +916,17 @@ function renderResults(r, force = false) {
   let status;
   if (r.error) status = html`<span class="err">${r.error}</span>`;
   else if (!t.done && dg.limiter.blockedUntil > Date.now() + 1500) {
-    status = html`Checked ${num(t.loaded)} of ${num(t.visible)} · Discogs asked for a short pause, carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s…`;
+    status = html`Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s…`;
   } else if (!t.done) {
     const eta = dg.estimateSeconds(pagesLeft);
     status = t.loaded
       ? html`Checked ${num(t.loaded)} of ${num(t.visible)} records${eta > 15 ? html` · about ${eta > 90 ? `${Math.round(eta / 60)} min` : `${Math.round(eta / 10) * 10} s`} left` : ""}…`
       : "Opening the shop's stock…";
   } else {
-    status = html`Checked ${num(t.loaded)} records${t.cachedAt && Date.now() - t.cachedAt > 60e3 ? html` · updated ${ago(t.cachedAt)}` : ""}`;
+    const pc = r.priceCheck;
+    status = pc && pc.done < pc.total
+      ? html`Checked ${num(t.loaded)} records · checking prices ${pc.done} of ${pc.total}…`
+      : html`Checked ${num(t.loaded)} records${t.cachedAt && Date.now() - t.cachedAt > 60e3 ? html` · updated ${ago(t.cachedAt)}` : ""}`;
   }
 
   const sellerInfo = r.users.map((u) => {
@@ -879,7 +958,7 @@ function renderResults(r, force = false) {
     const lead = by === "recent" && m.record.addedAt
       ? `${m.sure ? "♫ Added" : "Other version · added"} ${shortDate(m.record.addedAt)}: `
       : m.sure ? "♫ You play " : "Another version of ";
-    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies);
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]));
   });
 
   const groupRows = artists.map((g) => ({ g, rows: sortRows(groupCopies(g.listings).map(remember)) }));
@@ -893,7 +972,7 @@ function renderResults(r, force = false) {
     const more = rows.length - shown.length;
     return html`<div class="group">
       <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}${added}</span></div>
-      ${shown.map((copies) => listingRow(copies[0], "", copies))}
+      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
   });
@@ -909,7 +988,7 @@ function renderResults(r, force = false) {
     </header>`;
   const statusBar = html`
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
-    <p class="status muted small">${r.stage || status}</p>`;
+    <p class="status muted small ${r.error ? "has-err" : ""}">${r.stage || status}</p>`;
   const body = html`
     ${records.length ? html`<section class="results">
       <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
@@ -983,7 +1062,7 @@ function renderResults(r, force = false) {
   // nothing moves under your finger and taps aren't lost.
   const sig = fmt(body);
   if (sig !== r.bodySig) {
-    if (!force && (r.touching || Date.now() - (r.scrolledAt || 0) < 700)) {
+    if (!force && busy()) {
       r.retry ||= setTimeout(() => { r.retry = 0; scheduleRender(r); }, 750);
       return;
     }
@@ -1042,7 +1121,7 @@ function expandGroup(r, key) {
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
   if (!rows || !btn) return;
   const div = document.createElement("div");
-  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies))}`);
+  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -1086,25 +1165,6 @@ $("#view-results").addEventListener("click", (e) => {
   }
 });
 
-// Know when your finger is on the results or they're scrolling (see renderResults).
-$("#view-results").addEventListener("pointerdown", (e) => {
-  if (!run) return;
-  run.touching = true;
-  if (e.target.closest(".chips")) run.chipsHeld = true;
-}, { passive: true });
-for (const type of ["pointerup", "pointercancel"]) {
-  window.addEventListener(type, () => {
-    if (!run?.touching) return;
-    run.touching = false;
-    scheduleRender(run);
-  }, { passive: true });
-}
-$("#view-results").addEventListener("scroll", (e) => {
-  if (!run) return;
-  run.scrolledAt = Date.now();
-  if (e.target.matches?.(".chips")) run.chipsHeld = true;
-}, { capture: true, passive: true });
-
 $("#view-results").addEventListener("change", (e) => {
   if (!run) return;
   if (e.target.matches("[data-sort]")) prefs.set("sort", { by: e.target.value, reverse: false });
@@ -1134,6 +1194,7 @@ function showListing(l, r, copies = []) {
       <dt>Format</dt><dd>${l.format}${l.year ? ` · ${l.year}` : ""}</dd>
       <dt>Condition</dt><dd>Record ${grade(l.condition)}${l.sleeve ? ` · Sleeve ${grade(l.sleeve)}` : ""}</dd>
       <dt>Price</dt><dd class="big">${price(l.price)}</dd>
+      ${l.releaseId && l.price ? html`<dt>Online</dt><dd id="deal" data-for="${l.seller}:${l.id}">${dealText(l, r.prices.get(l.releaseId))}</dd>` : ""}
       <dt>Discogs item</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${l.seller}` : ""}</dd>
     </dl>
     ${notes}
@@ -1141,6 +1202,17 @@ function showListing(l, r, copies = []) {
     <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
   </div>`);
   modal.hidden = false;
+  if (l.releaseId && l.price && !r.prices.has(l.releaseId)) {
+    dg.priceStats(l.releaseId, l.price.currency, { signal: r.ctrl.signal, priority: true })
+      .then((stats) => stats, (err) => (err.name === "AbortError" ? undefined : null))
+      .then((stats) => {
+        if (stats === undefined) return;
+        r.prices.set(l.releaseId, stats);
+        const dd = $("#deal");
+        if (dd?.dataset.for === `${l.seller}:${l.id}` && !modal.hidden) render(dd, dealText(l, stats));
+        scheduleRender(r);
+      });
+  }
 }
 
 $("#modal").addEventListener("click", (e) => {
@@ -1155,31 +1227,256 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------
 // My shops
 
+const NEAR_M = 30_000; // "shops near you": within 30 km
+const shopCounts = new Map(); // shop key -> {sig, at, records, artists}
+let shopIdx = null; // your playlists, for counting
+let shopIdxError = "";
+let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
+let shopsDrawn = { head: "", list: "" };
+
+function linkedShops() {
+  return shops.list().filter((s) => shops.isLinked(s));
+}
+
+function nearShops() {
+  const all = linkedShops();
+  if (!here) return all;
+  return all.filter((s) => shops.distanceM(here, s) <= NEAR_M)
+    .sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b)); // check the nearest first
+}
+
+/**
+ * How many records from your playlists a shop has, from its saved stock: the same number as its
+ * "All playlists" chip (in the format you've chosen). Remembered until the stock or playlists change.
+ */
+async function countShop(shop) {
+  const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
+  const have = invs.filter((inv) => inv?.listings);
+  if (!have.length) {
+    shopCounts.delete(shop.key);
+    return;
+  }
+  const at = Math.min(...have.map((inv) => inv.at));
+  const format = currentFormat();
+  const sig = `${shopIdx?.key}|${format}|${have.map((inv) => inv.at).join(",")}`;
+  if (shopCounts.get(shop.key)?.sig === sig) return;
+  const out = { sig, at, records: null, artists: null };
+  if (shopIdx) {
+    const fits = (l) => inFormat(l.format, format);
+    const { records, artists } = summarize(matchInventory(have.flatMap((inv) => inv.listings), shopIdx.index));
+    out.records = groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing).length;
+    out.artists = artists.reduce((n, g) => n + g.listings.filter(fits).length, 0);
+  }
+  shopCounts.set(shop.key, out);
+}
+
 async function renderShops() {
   await shops.load();
-  const el = $("#view-shops");
-  const linked = shops.list().filter((s) => shops.isLinked(s));
-  if (here) linked.sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b));
-  else linked.sort((a, b) => a.name.localeCompare(b.name));
-  const cachedAt = new Map();
-  await Promise.all(linked.flatMap((s) => shops.linksFor(s).map(async (u) => {
-    const inv = await idb.get(`inv:${u.toLowerCase()}`).catch(() => null);
-    if (inv) cachedAt.set(s.key, Math.max(cachedAt.get(s.key) || 0, inv.at));
-  })));
-  render(el, html`
+  shopsDrawn = { head: "", list: "" };
+  render($("#view-shops"), html`
     <header class="page-head"><h1>My shops</h1>
-      <p class="muted">Record shops linked to their Discogs stock${here ? ", nearest first" : ""}.</p></header>
-    ${linked.length ? html`<ul class="shop-list">${linked.map((s) => html`<li>
-      <a href="#/results/${encodeURIComponent(s.key)}">
-        <span class="info"><b>${s.name}</b>
-          <span class="muted small">${[here && shops.formatDistance(shops.distanceM(here, s)), shops.linksFor(s).join(" + "),
-            cachedAt.has(s.key) && `stock saved ${ago(cachedAt.get(s.key))}`].filter(Boolean).join(" · ")}</span></span>
-        <span class="go">Check ›</span>
-      </a></li>`)}</ul>`
-      : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}
-    <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>
-  `);
+      <p class="muted">Which shop has the most records from your playlists?</p></header>
+    <div id="shops-head"></div>
+    <p id="shops-status" class="status muted small"></p>
+    <ul id="shops-list" class="shop-list"></ul>
+    <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>`);
+  drawMyShops();
+  try {
+    shopIdx = await getIndex();
+    shopIdxError = "";
+  } catch (err) {
+    shopIdx = null;
+    shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
+  }
+  for (const s of linkedShops()) {
+    await countShop(s);
+    await new Promise((ok) => setTimeout(ok)); // keep the screen responsive
+  }
+  drawMyShops();
 }
+
+/**
+ * Draw My shops from what's known. The list waits while your finger is on the screen.
+ * force: you just changed something, so redraw now.
+ */
+let shopsRetry = 0;
+function drawMyShops(force = false) {
+  const el = $("#view-shops");
+  if (el.hidden || !$("#shops-list", el)) return;
+  const sortBy = here && prefs.get("shopSort", "records") === "near" ? "near" : "records";
+  const near = nearShops();
+  const dist = (s) => (here ? shops.distanceM(here, s) : 0);
+  const count = (s) => shopCounts.get(s.key)?.records ?? -1;
+  const list = linkedShops().sort((a, b) => (sortBy === "records" ? count(b) - count(a) : 0)
+    || dist(a) - dist(b) || a.name.localeCompare(b.name));
+  const best = sortBy === "records" && count(list[0] || {}) > 0 ? list[0].key : null;
+
+  const c = shopCheck;
+  const head = html`
+    ${here ? html`<div class="chips">
+      <button type="button" class="chip ${sortBy === "records" ? "on" : ""}" data-shop-sort="records">Most records</button>
+      <button type="button" class="chip ${sortBy === "near" ? "on" : ""}" data-shop-sort="near">Nearest</button>
+    </div>` : ""}
+    ${c ? html`<button type="button" class="secondary wide" data-act="stop-check">Stop checking</button>`
+      : near.length ? html`<button type="button" class="primary wide" data-act="check-all">
+        Check ${near.length === 1 ? "the shop" : `all ${near.length} shops`}${here ? " near you" : ""}</button>` : ""}`;
+  const headSig = fmt(head);
+  if (headSig !== shopsDrawn.head) $("#shops-head", el).innerHTML = shopsDrawn.head = headSig;
+
+  const status = $("#shops-status", el);
+  status.textContent = c
+    ? `Checking ${c.list[c.i]?.name || ""}… ${c.pct}% · shop ${c.i + 1} of ${c.list.length}. Keep this screen open.`
+    : shopIdxError || (shopIdx ? "" : "Reading your playlists…");
+  status.hidden = !status.textContent;
+
+  const rows = html`${list.length ? list.map((s) => {
+    const n = shopCounts.get(s.key);
+    const checking = c && c.list[c.i]?.key === s.key;
+    const failed = c?.failed.get(s.key) || shopCheckFailed.get(s.key);
+    const line = [
+      here && shops.formatDistance(dist(s)),
+      n?.artists ? `${num(n.artists)} by your artists` : "",
+      failed || (n ? `checked ${ago(n.at)}` : "not checked yet"),
+    ].filter(Boolean).join(" · ");
+    return html`<li class="${s.key === best ? "best" : ""}">
+      <a href="#/results/${encodeURIComponent(s.key)}">
+        <span class="info">${s.key === best ? html`<span class="tag">Best bet</span>` : ""}<b>${s.name}</b>
+          <span class="muted small">${line}</span></span>
+        ${checking ? html`<span class="score muted"><span class="spinner"></span></span>`
+          : n?.records != null ? html`<span class="score"><b>${num(n.records)}</b><small>${n.records === 1 ? "record" : "records"}</small></span>`
+          : html`<span class="go">Check ›</span>`}
+      </a></li>`;
+  }) : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}`;
+  const listSig = fmt(rows);
+  if (listSig !== shopsDrawn.list) {
+    if (!force && busy()) {
+      shopsRetry ||= setTimeout(() => { shopsRetry = 0; drawMyShops(); }, 750);
+      return;
+    }
+    $("#shops-list", el).innerHTML = shopsDrawn.list = listSig;
+  }
+}
+
+const shopCheckFailed = new Map(); // shop key -> why its stock couldn't be read
+
+/** Read the stock of every shop near you, one after another, and count your records in each. */
+async function checkAllShops() {
+  const list = nearShops();
+  if (!list.length || shopCheck) return;
+  const c = { ctrl: new AbortController(), list, i: 0, pct: 0, failed: new Map() };
+  shopCheck = c;
+  drawMyShops();
+  for (c.i = 0; c.i < list.length; c.i += 1) {
+    const shop = list[c.i];
+    c.pct = 0;
+    drawMyShops();
+    const progress = new Map();
+    try {
+      await Promise.all(shops.linksFor(shop).map((u) => dg.loadInventory(u, {
+        signal: c.ctrl.signal,
+        onProgress: (p) => {
+          progress.set(u, p);
+          let loaded = 0, total = 0;
+          for (const q of progress.values()) {
+            loaded += q.loaded;
+            total += Math.min(q.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+          }
+          c.pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+          if (shopCheck === c) drawMyShops();
+        },
+      })));
+      shopCheckFailed.delete(shop.key);
+    } catch (err) {
+      if (err.name === "AbortError") break;
+      if (err.status === 401) {
+        toast(err.message);
+        break;
+      }
+      shopCheckFailed.set(shop.key, err.status === 403 ? "Discogs won't show its stock" : "couldn't check it");
+    }
+    await countShop(shop);
+  }
+  if (shopCheck === c) shopCheck = null;
+  drawMyShops();
+}
+
+function stopShopCheck() {
+  shopCheck?.ctrl.abort();
+  shopCheck = null;
+}
+
+$("#view-shops").addEventListener("click", (e) => {
+  const sort = e.target.closest("[data-shop-sort]");
+  if (sort) {
+    prefs.set("shopSort", sort.dataset.shopSort);
+    drawMyShops(true);
+    return;
+  }
+  if (e.target.closest("[data-act=check-all]")) {
+    if (!shopIdx) toast(shopIdxError || "Still reading your playlists. Try again in a moment.");
+    else checkAllShops();
+    return;
+  }
+  if (e.target.closest("[data-act=stop-check]")) {
+    stopShopCheck();
+    drawMyShops();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Updates. An app opened from the Home Screen keeps running the version it started with (iPhones
+// rarely close it), so when it comes back to the front, ask the server whether any of its files
+// have changed, and offer to load the new version.
+
+const appBase = new URL(".", location.href).href;
+let runningVersion = null; // file -> its ETag (or date) in the version this page is running
+let lastUpdateCheck = Date.now();
+
+function appFiles() {
+  const files = new Set([appBase]);
+  for (const e of performance.getEntriesByType("resource")) {
+    const u = e.name.split(/[?#]/)[0];
+    if (u.startsWith(appBase) && /\.(js|css|json)$/.test(u) && !/\/vendor\/|dev-config/.test(u)) files.add(u);
+  }
+  return [...files];
+}
+
+async function fileVersions(cache) {
+  const out = new Map();
+  await Promise.all(appFiles().map(async (u) => {
+    try {
+      const res = await fetch(u, { cache, method: cache === "no-store" ? "HEAD" : "GET" });
+      const v = res.ok && (res.headers.get("etag") || res.headers.get("last-modified"));
+      if (v) out.set(u, v);
+    } catch {
+      /* offline */
+    }
+  }));
+  return out;
+}
+
+async function checkForUpdate() {
+  if (!runningVersion || !navigator.onLine || Date.now() - lastUpdateCheck < 5 * 60e3) return;
+  lastUpdateCheck = Date.now();
+  const now = await fileVersions("no-store");
+  if ([...now].some(([u, v]) => runningVersion.has(u) && runningVersion.get(u) !== v)) $("#update").hidden = false;
+}
+
+async function startUpdateChecks() {
+  runningVersion = await fileVersions("force-cache"); // the copies this page was loaded from
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkForUpdate();
+  });
+  setInterval(checkForUpdate, 30 * 60e3);
+}
+
+$("#update").addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-act=update]")) return;
+  e.target.disabled = true;
+  // Fetch every file fresh first, so the reload can't pick up old copies from the browser's cache.
+  await Promise.all(appFiles().map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
+  location.reload();
+});
 
 // ---------------------------------------------------------------------------
 // Start
@@ -1218,6 +1515,7 @@ async function start() {
   }
   window.addEventListener("hashchange", onRoute);
   onRoute();
+  startUpdateChecks();
 }
 
 start();

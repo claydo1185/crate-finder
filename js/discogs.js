@@ -289,6 +289,21 @@ export async function loadInventory(seller, { onBatch = () => {}, onProgress = (
   return out;
 }
 
+/**
+ * The cheapest copy of a release for sale on Discogs right now, in the given currency (any
+ * condition, before postage): {lowest: {value, currency} | null, forSale}. Saved for a day.
+ */
+export async function priceStats(releaseId, currency, { signal, priority = false } = {}) {
+  const key = `stats:${releaseId}:${currency}`;
+  const hit = await idb.get(key).catch(() => null);
+  if (hit && Date.now() - hit.at < 864e5) return hit;
+  const body = await request(`/marketplace/stats/${encodeURIComponent(releaseId)}`, { curr_abbr: currency }, { signal, priority });
+  const low = body.lowest_price;
+  const out = { at: Date.now(), lowest: low?.value != null ? { value: low.value, currency: low.currency } : null, forSale: body.num_for_sale ?? 0 };
+  await idb.set(key, out).catch(() => {});
+  return out;
+}
+
 export async function forgetInventory(seller) {
   await idb.del(`inv:${seller.toLowerCase()}`);
 }

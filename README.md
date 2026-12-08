@@ -4,7 +4,8 @@ Walk into a record shop, tap it on the map, and see which of its records are on 
 
 **App:** https://claydo1185.github.io/crate-finder/
 
-It's a web app, so there's nothing to download from an app store. On iPhone, open the link in Safari, tap
+It's a web app, so there's nothing to download from an app store. When a new version is out, the app
+says so and offers to update when you next open it. On iPhone, open the link in Safari, tap
 Share, then **Add to Home Screen**, and set it up from the new icon. It opens full screen like an app,
 and it stays signed in. (Safari clears a site's saved data after 7 days of not opening it; Home Screen
 apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari's.)
@@ -31,6 +32,16 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
      the same record are one row, cheapest first.
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
+   - **Is this a good price?** Once the stock is in, the app looks up the cheapest copy of each
+     record on your playlists for sale anywhere on Discogs, and tags it **good price** (none cheaper),
+     **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition (prices by
+     condition need an account set up to sell), and that's often a well-played one. So a copy can cost
+     more and still be fair: by the postage you'd pay online, plus up to 60% for Mint, 40% for Near
+     Mint or 15% for VG+. The card says what the cheapest copy costs, and when the condition made it fair.
+4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
+   has, with the best bet first. **Check all shops near you** (within 30 km) reads each shop's stock
+   in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
+   2 minutes the first time.
 
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app
 only fetches what's been listed since your last visit.
