@@ -413,17 +413,23 @@ export async function priceGuide(releaseId, { signal, priority = false, maxAge =
   return out;
 }
 
-/**
- * What's known about a release's market without asking Discogs: {guide} when there's a price guide,
- * else {guide, stats} with the cheapest copy. null when it hasn't been checked in maxAge.
- */
-export async function cachedMarket(releaseId, currency, maxAge = DAY_MS) {
-  const [guide, stats] = await Promise.all([
-    idb.get(`guide:${releaseId}`).catch(() => null), idb.get(`stats:${releaseId}:${currency}`).catch(() => null),
-  ]).then((xs) => xs.map((x) => fresh(x, maxAge)));
+/** A market from a saved guide and cheapest copy (either may be missing), or null if that's not enough. */
+function savedMarket(guide, stats) {
   if (guide && Object.keys(guide.byGrade).length) return { guide };
   if (!guide && !guidesOff()) return null; // the guide may be there now: ask for it
   return stats ? { guide, stats } : null;
+}
+
+/**
+ * What's known about releases' markets without asking Discogs. records: [[releaseId, currency], ...].
+ * For each, in the same order: {guide} when there's a price guide, else {guide, stats} with the
+ * cheapest copy; null when it hasn't been checked in maxAge. Reads them all at once, so it's quick
+ * for thousands of records.
+ */
+export async function cachedMarkets(records, maxAge = DAY_MS) {
+  const keys = records.flatMap(([id, currency]) => [`guide:${id}`, `stats:${id}:${currency}`]);
+  const saved = await idb.getMany(keys).catch(() => []);
+  return records.map((_, i) => savedMarket(fresh(saved[2 * i], maxAge), fresh(saved[2 * i + 1], maxAge)));
 }
 
 /**

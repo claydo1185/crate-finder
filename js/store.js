@@ -53,6 +53,23 @@ export const idb = {
     const db = await openDb();
     return db ? run(db, "readonly", (s) => s.get(key)) : memory.get(key);
   },
+  /** Several keys in one go (one transaction, so thousands are quick): their values, in the same order. */
+  async getMany(keys) {
+    const db = await openDb();
+    if (!db) return keys.map((k) => memory.get(k));
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readonly");
+      const store = tx.objectStore("kv");
+      const out = new Array(keys.length);
+      keys.forEach((k, i) => {
+        const req = store.get(k);
+        req.onsuccess = () => { out[i] = req.result; };
+      });
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  },
   async set(key, value) {
     const db = await openDb();
     if (db) await run(db, "readwrite", (s) => s.put(value, key));

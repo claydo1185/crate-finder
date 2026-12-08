@@ -1663,7 +1663,6 @@ $("#view-shops").addEventListener("click", (e) => {
 // wanted on Discogs, then the cheapest. Checked prices are kept for a week, so each hunt carries on
 // where the last one stopped. A bargain found on a price over a day old is checked again first.
 
-const MARKETS_READ = 3000; // saved price checks to look up when the screen opens
 const KEEP_MS = 7 * dg.DAY_MS; // how long a checked price is good for (bargains are rechecked after a day)
 const FRESH_MS = 1800; // how long a bargain just found glows (the "found" animation in app.css)
 const bz = {
@@ -1779,9 +1778,13 @@ function huntTime(n) {
 /** Rank the records again and look up the prices already checked (in the last week). */
 async function refreshBargains() {
   rankPool();
-  const todo = bz.groups.slice(0, MARKETS_READ).filter((g) => !bz.market.has(g.k));
-  for (let i = 0; i < todo.length; i += 200) {
-    await Promise.all(todo.slice(i, i + 200).map(async (g) => bz.market.set(g.k, await dg.cachedMarket(g.id, g.cur, KEEP_MS))));
+  // Every record's saved price, however far down the order: a hunt checks records as their shop's
+  // stock comes in, so what it found early can end up anywhere in the order once all stock is read.
+  const todo = bz.groups.filter((g) => !bz.market.has(g.k));
+  for (let i = 0; i < todo.length; i += 2500) {
+    const part = todo.slice(i, i + 2500);
+    const markets = await dg.cachedMarkets(part.map((g) => [g.id, g.cur]), KEEP_MS);
+    part.forEach((g, j) => bz.market.set(g.k, markets[j]));
   }
   drawBargains(true);
 }
