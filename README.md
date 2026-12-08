@@ -72,12 +72,14 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy, so the app can't
      say how much cheaper. A webshop's copy isn't on Discogs, so for those it can: "12% less", and the
      next cheapest price. Webshops don't grade second-hand records: those are marked **Condition not
-     listed**. **Sort by: Biggest discount** puts the biggest of those first; the rest come
-     after.
-   - **Why not Discogs' price guide?** Accounts with seller settings get Discogs' price suggestions for
-     each condition, but they run far above real prices: on 30 records tested, the cheapest copy for sale
-     was typically under a third of the guide's figure. The guide would call most records bargains,
-     so the app doesn't use it.
+     listed**.
+   - **Sort by: Biggest discount** orders bargains by how far under Discogs' price guide they are, for
+     their condition ("40% under guide"). The guide comes from past sales and needs an account with
+     seller settings; the app asks for it only for the bargains listed, while you use this sort, and
+     keeps it for a week. Bargains without a guide price (or a grade) come after.
+   - **Why doesn't the price guide decide what's a bargain?** It runs far above real prices: on 30
+     records tested, the cheapest copy for sale was typically under a third of the guide's figure, so
+     it would call most records bargains. It's only good for comparing bargains with each other.
    Checked prices are kept for a week, so going back is instant and each hunt carries on where the last
    stopped. A bargain found on a price over a day old says when it was checked, and the next hunt checks
    it again first.

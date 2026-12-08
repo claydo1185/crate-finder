@@ -8,7 +8,7 @@ import {
   FORMATS, formatKind, inFormat, cleanTitle,
 } from "./match.js";
 import {
-  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded,
+  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded, guideDiscount,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
 
@@ -1741,6 +1741,7 @@ const bz = {
   pool: [], seen: new Map(), // the stock read so far: [{l, shop}], and which listings are in it (key -> item)
   groups: [], groupMap: new Map(), // records worth a price check, one per release and currency
   market: new Map(), byKey: new Map(), shown: new Map(), head: "", list: "", ready: Promise.resolve(), // shown: key -> when first drawn
+  guides: new Map(), rates: new Map(), // price guides by release (for Biggest discount), exchange rates "AUD:SEK" -> 7.1
 };
 let hunt = null; // while hunting: {ctrl, scope, reading, readIdx, nShops, pct, stockDone, checked, current, wake}
 const huntFailed = new Map(); // shop key -> why its stock couldn't be read
@@ -1868,6 +1869,7 @@ async function refreshBargains() {
     part.forEach((g, j) => bz.market.set(g.k, markets[j]));
   }
   await savedCounts();
+  await savedGuides();
   drawBargains(true);
 }
 
@@ -1899,11 +1901,69 @@ async function renderBargains() {
 const bargainSort = () => (prefs.get("bargainSort", "best") === "discount" ? "discount" : "best");
 
 /**
- * Can these bargains be sorted by discount? Only if some say how much less they are than the next
- * cheapest copy: webshop copies (see discount() in price.js). Discogs doesn't tell apps what the next
- * copy costs when a Discogs shop's copy is the cheapest, so their order wouldn't change.
+ * Can these bargains be sorted by discount? On Discogs' price guide, which needs an account with
+ * seller settings. (Discogs doesn't tell apps what the next copy costs when a Discogs shop's copy is
+ * the cheapest, so that can't be the discount.)
  */
-const discountKnown = (cheapest) => cheapest.some((x) => x.v.saving != null);
+const discountKnown = (cheapest) => cheapest.length > 0 && !dg.guidesOff();
+
+/** "AUD:SEK" when a copy's price needs converting to the guide's currency (your Discogs one), else "". */
+function rateKey(l) {
+  const guide = bz.guides.get(l.releaseId);
+  const cur = guide && Object.values(guide.byGrade)[0]?.currency;
+  return cur && l.price?.currency !== cur && l.mine?.currency !== cur ? `${l.price.currency}:${cur}` : "";
+}
+
+/** A copy's discount on the price guide for its condition, from what's loaded (see guideDiscount()). */
+function guideOf(l) {
+  return guideDiscount(l, bz.guides.get(l.releaseId), bz.rates.get(rateKey(l)));
+}
+
+/** The price guides already saved for the bargains found (no requests). */
+async function savedGuides() {
+  const ids = [...new Set(bargainsFound().cheapest.map((x) => x.l.releaseId))].filter((id) => !bz.guides.has(id));
+  const saved = await dg.cachedGuides(ids);
+  ids.forEach((id, i) => saved[i] && bz.guides.set(id, saved[i]));
+}
+
+let guideFill = false; // fetching guides now
+let guideFailAt = 0;
+
+/**
+ * Biggest discount needs each bargain's price guide, and an exchange rate for prices in a currency
+ * that isn't your Discogs one (webshops): ask Discogs for what isn't saved, top of the list first,
+ * while Bargains is open in that order. One request per bargain, saved for a week.
+ */
+function fillGuides() {
+  if (guideFill || bargainSort() !== "discount" || dg.guidesOff() || Date.now() - guideFailAt < 60e3) return;
+  guideFill = true;
+  (async () => {
+    try {
+      while (bargainSort() === "discount" && !$("#view-bargains").hidden && !dg.guidesOff()) {
+        const graded = bargainsFound().cheapest.filter((x) => gradeOf(x.l.condition));
+        const next = graded.find((x) => !bz.guides.has(x.l.releaseId));
+        if (next) {
+          bz.guides.set(next.l.releaseId, await dg.priceGuide(next.l.releaseId, { priority: true }));
+        } else {
+          const need = graded.find((x) => rateKey(x.l) && !bz.rates.has(rateKey(x.l)));
+          if (!need) break;
+          const [from, to] = rateKey(need.l).split(":");
+          const rate = await dg.exchangeRate(from, to, need.l.releaseId, { priority: true });
+          if (!rate) throw new Error(`No exchange rate for ${from}`);
+          bz.rates.set(rateKey(need.l), rate);
+        }
+        drawBargains();
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        guideFailAt = Date.now(); // try again in a minute
+        console.warn("Couldn't get a price guide", err);
+      }
+    } finally {
+      guideFill = false;
+    }
+  })();
+}
 
 /** What's been found among the records checked so far. */
 function bargainsFound() {
@@ -1917,14 +1977,14 @@ function bargainsFound() {
     const at = checkedAt(m);
     for (const item of g.items) {
       const v = bargainVerdict(item.l, m);
-      if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v, at });
+      if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v, at, gd: guideOf(item.l) });
     }
   }
-  // Must-buys first. Or the biggest discount on the next cheapest copy first, where that's known
-  // (webshop copies: see discount() in price.js), then the rest.
+  // Must-buys first. Or the biggest discount on Discogs' price guide first, where that's known, then
+  // the rest (no guide for the release or its condition, or no grade: webshops' second-hand records).
   below.sort((a, b) => b.v.must - a.v.must || b.v.saving - a.v.saving);
   const best = (a, b) => b.v.must - a.v.must || b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l);
-  cheapest.sort(bargainSort() === "discount" ? (a, b) => (b.v.saving ?? -1) - (a.v.saving ?? -1) || best(a, b) : best);
+  cheapest.sort(bargainSort() === "discount" ? (a, b) => (b.gd.saving ?? -Infinity) - (a.gd.saving ?? -Infinity) || best(a, b) : best);
   const must = below.filter((x) => x.v.must).length + cheapest.filter((x) => x.v.must).length;
   return { below, cheapest, checked, must };
 }
@@ -1938,19 +1998,25 @@ function bargainRow(item, showShop, fresh = false) {
   const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
   const must = v.must ? html`<b>Must buy</b> · ` : ungraded(l) ? html`<i>Condition not listed</i> · ` : "";
-  const less = v.saving >= 0.01 ? `${Math.round(v.saving * 100)}% less` : "";
+  // Sorted by discount on the price guide: that's the discount shown.
+  const gd = bargainSort() === "discount" && item.gd?.saving != null ? item.gd : null;
+  const guide = gd ? `Guide ${about(gd.guide)} · ` : "";
+  const less = gd ? (gd.saving >= 0.01 ? `${Math.round(gd.saving * 100)}% under guide` : "above guide")
+    : v.saving >= 0.01 ? `${Math.round(v.saving * 100)}% less` : "";
   const why = v.kind === "below"
     ? html`<span class="why">${must}Usually ${about(v.worth)}${checkedNote(at)}${where}</span>`
-    : v.next ? html`<span class="why">${must}Next cheapest ${about(v.next)} on Discogs, of ${num(v.forSale - 1)}${checkedNote(at)}${where}</span>`
-      : html`<span class="why">${must}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
+    : v.next ? html`<span class="why">${must}${guide}Next cheapest ${about(v.next)} on Discogs, of ${num(v.forSale - 1)}${checkedNote(at)}${where}</span>`
+      : html`<span class="why">${must}${guide}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
   const tag = html`<small class="deal good">${less || "cheapest"}</small>`;
   const cls = [fresh && "fresh", v.must && "must"].filter(Boolean).join(" ");
   return cls ? html`<div class="${cls}">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
 }
 
 /** The bargain in words, for the staff card. */
-function bargainText({ l, v, at }) {
+function bargainText({ l, v, at, gd }) {
   const name = GRADE_NAMES[v.grade] || v.grade;
+  const guide = gd?.saving >= 0.01 ? html` Discogs' price guide, from past sales, puts a ${name} copy at about ${about(gd.guide)}:
+    this one's ${Math.round(gd.saving * 100)}% under. (The guide runs high, so it's for comparing bargains.)` : "";
   const when = at && Date.now() - at > dg.DAY_MS ? html` Prices checked ${ago(at)}: a hunt checks them again first.` : "";
   if (v.kind === "below") {
     return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Bargain"}</b> · a ${name} copy usually goes for
@@ -1962,11 +2028,11 @@ function bargainText({ l, v, at }) {
     return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheaper than Discogs"}</b> · cheaper than all
       ${num(v.forSale - 1)} copies for sale on Discogs, in any condition: the cheapest there is ${price(v.next)} plus postage${v.saving >= 0.01 ? `, so this one's ${Math.round(v.saving * 100)}% less` : ""}.
       ${ungraded(l) ? "It's second hand, and the webshop doesn't list its condition: look it over, it could be worn."
-        : `And it's ${l.condition.startsWith("New") ? "new" : name}.`}${wanted}${when}`;
+        : `And it's ${l.condition.startsWith("New") ? "new" : name}.`}${wanted}${guide}${when}`;
   }
   return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheapest on Discogs"}</b> · cheaper than the other
     ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${wanted}
-    Discogs doesn't tell apps what the others cost.${when}`;
+    Discogs doesn't tell apps what the others cost.${guide}${when}`;
 }
 
 /** Draw Bargains from what's known. The list waits while your finger is on the screen. force: redraw now. */
@@ -1977,6 +2043,10 @@ function drawBargains(force = false) {
   const shop = bz.scope ? shops.get(bz.scope) : null;
   const { below, cheapest, checked, must } = bargainsFound();
   const unchecked = bz.groups.length - checked;
+  // Sorted by discount on the price guide: guides still to get (in the background).
+  const guidesLeft = bargainSort() === "discount" && discountKnown(cheapest)
+    ? cheapest.filter((x) => gradeOf(x.l.condition) && !bz.guides.has(x.l.releaseId)).length : 0;
+  fillGuides();
   const format = currentFormat();
 
   render($("#bz-scope", el), shop
@@ -2049,8 +2119,9 @@ function drawBargains(force = false) {
       <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
       <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.${
         cheapest.some((x) => ungraded(x.l)) ? " Shops' own webshops don't list the condition of second-hand records: those say so." : ""}${
-        bargainSort() === "discount" && discountKnown(cheapest) ? html` Biggest discount on the next cheapest copy first. That's only known for shops' own webshops:
-          when a Discogs shop's copy is the cheapest, Discogs doesn't tell apps what the next one costs, so those come after.` : ""}</p>
+        bargainSort() === "discount" && discountKnown(cheapest) ? html` Biggest discount on Discogs' price guide for the copy's condition first
+          (from past sales: it runs high, so the discounts look big). Ones without a guide price come after.${
+          guidesLeft ? html` <span class="spinner"></span> Getting the price guide for ${plural(guidesLeft, "more bargain")}.` : ""}` : ""}</p>
       ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
     ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting. Bargains show up here as they're found.</p>`

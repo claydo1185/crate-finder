@@ -168,3 +168,30 @@ export function discount(l, stats) {
   if (!l?.offDiscogs || !(low?.value > 0) || p?.value == null || low.currency !== p.currency) return { next: null, saving: null };
   return { next: low, saving: Math.max(0, 1 - p.value / low.value) };
 }
+
+/**
+ * How far under Discogs' price guide for its condition a copy is, for sorting bargains by "Biggest
+ * discount": {guide, saving}, guide being what the guide says a copy in this condition goes for, in
+ * the copy's currency, and saving a share (0.6 = 60% under; below 0 when it costs more). Or
+ * {guide: null, saving: null} when it isn't known: no guide for its condition, no grade (webshops'
+ * second-hand records), or no way to price it in the guide's currency.
+ * guide: {byGrade: {"Mint (M)": {value, currency}, ...}}, in your Discogs currency. Discogs listings
+ * say what they cost in it (l.mine); for others, rate: how many of the guide's currency one of the
+ * copy's is worth.
+ * The guide runs high (the cheapest copy for sale is typically under a third of it), so it orders
+ * bargains but doesn't decide them.
+ */
+export function guideDiscount(l, guide, rate = null) {
+  const none = { guide: null, saving: null };
+  const p = l?.price;
+  const grade = gradeOf(l?.condition);
+  const byGrade = guide?.byGrade || {};
+  const ref = byGrade[Object.keys(byGrade).find((k) => gradeOf(k) === grade)];
+  if (!grade || !(ref?.value > 0) || !(p?.value > 0)) return none;
+  const mine = p.currency === ref.currency ? p.value
+    : l.mine?.currency === ref.currency ? l.mine.value
+      : rate > 0 ? p.value * rate : null;
+  if (!(mine > 0)) return none;
+  const value = Math.round(((ref.value * p.value) / mine) * 100) / 100;
+  return { guide: { value, currency: p.currency }, saving: 1 - mine / ref.value };
+}

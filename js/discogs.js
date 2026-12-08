@@ -655,13 +655,76 @@ export async function priceStats(releaseId, currency, { signal, priority = false
   return out;
 }
 
-// A release's market, for bargains: the cheapest copy for sale on Discogs.
+// Discogs' price guide ("price suggestions"): what a copy of a release in each condition goes for,
+// from past sales, always in your Discogs currency. Discogs only gives it to accounts whose seller
+// settings are filled in; without them it answers 404 "You must fill out your seller settings first."
 //
-// Discogs also has a price guide ("price suggestions") for accounts with seller settings, but it
-// isn't used: tested on 30 records in a Stockholm shop, the cheapest copy for sale was a median 29%
-// of the guide's value for its condition (2% to 59%), so the guide called 25 of them bargains when
-// only 3 were the cheapest copy anywhere. Its values are one number per release, scaled by a fixed
-// ladder for condition.
+// It doesn't decide bargains: tested on 30 records in a Stockholm shop, the cheapest copy for sale was
+// a median 29% of the guide's value for its condition (2% to 59%), so the guide called 25 of them
+// bargains when only 3 were the cheapest copy anywhere. Its values are one number per release, scaled
+// by a fixed ladder for condition. Bargains' "Biggest discount" uses it to order bargains found.
+const GUIDE_KEEP_MS = 7 * DAY_MS;
+
+/** True when your account had no price guide in the last day, so don't ask for it. */
+export function guidesOff() {
+  return Date.now() - prefs.get("guideOffAt", 0) < DAY_MS;
+}
+
+/**
+ * {at, byGrade: {"Mint (M)": {value, currency}, ...}} (empty when Discogs has no guide for it), or
+ * null without seller settings. Saved for a week.
+ */
+export async function priceGuide(releaseId, { signal, priority = false } = {}) {
+  const key = `guide:${releaseId}`;
+  const hit = fresh(await idb.get(key).catch(() => null), GUIDE_KEEP_MS);
+  if (hit) return hit;
+  if (guidesOff()) return null;
+  let body;
+  try {
+    body = await request(`/marketplace/price_suggestions/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
+  } catch (err) {
+    if (err.status === 404 && /seller settings/i.test(err.message)) {
+      prefs.set("guideOffAt", Date.now());
+      return null;
+    }
+    if (err.status === 404) return { at: Date.now(), byGrade: {} }; // e.g. a release Discogs removed
+    throw err;
+  }
+  const byGrade = {};
+  for (const [condition, v] of Object.entries(body || {})) {
+    if (v?.value > 0 && v.currency) byGrade[condition] = { value: v.value, currency: v.currency };
+  }
+  const out = { at: Date.now(), byGrade };
+  await idb.set(key, out).catch(() => {});
+  return out;
+}
+
+/** The saved price guides of these releases (no requests): a guide or null for each. */
+export async function cachedGuides(releaseIds) {
+  const saved = await idb.getMany(releaseIds.map((id) => `guide:${id}`)).catch(() => []);
+  return releaseIds.map((_, i) => fresh(saved[i], GUIDE_KEEP_MS) || null);
+}
+
+/**
+ * How many `to` one `from` is worth, as Discogs converts prices: from a release's cheapest copy, asked
+ * for in both currencies (it's the same copy either way). Saved for a day. Null when the release has
+ * no copy for sale.
+ */
+export async function exchangeRate(from, to, releaseId, { signal, priority = false } = {}) {
+  if (from === to) return 1;
+  const key = `rate:${from}:${to}`;
+  const hit = fresh(await idb.get(key).catch(() => null), DAY_MS);
+  if (hit) return hit.rate;
+  // Both asked now, so they're the same copy (a saved price could be another copy, since sold).
+  const a = await priceStats(releaseId, from, { signal, priority, maxAge: 0 });
+  const b = await priceStats(releaseId, to, { signal, priority, maxAge: 0 });
+  if (!(a.lowest?.value > 0) || !(b.lowest?.value > 0)) return null;
+  const rate = b.lowest.value / a.lowest.value;
+  await idb.set(key, { at: Date.now(), rate }).catch(() => {});
+  return rate;
+}
+
+// A release's market, for bargains: the cheapest copy for sale on Discogs.
 
 /**
  * What's known about releases' markets without asking Discogs. records: [[releaseId, currency], ...].

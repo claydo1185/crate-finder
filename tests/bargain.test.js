@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bargainVerdict, huntScore, discount, ungraded, CHEAPEST_GRADES } from "../js/price.js";
+import { bargainVerdict, huntScore, discount, ungraded, guideDiscount, CHEAPEST_GRADES } from "../js/price.js";
 
 const aud = (value) => ({ value, currency: "AUD" });
 const gbp = (value) => ({ value, currency: "GBP" });
@@ -139,4 +139,25 @@ test("hunt: every webshop copy is worth a look, new ones and cheaper ones first"
   assert.ok(huntScore(webshop(aud(20), "Second hand"), CHEAPEST_GRADES) < huntScore(webshop(aud(20)), CHEAPEST_GRADES));
   assert.equal(huntScore(listing(aud(20), "Good (G)"), CHEAPEST_GRADES), 0); // worn, on Discogs
   assert.equal(huntScore(webshop(aud(20), "New (M)", { releaseId: null }), CHEAPEST_GRADES), 0); // release not known yet
+});
+
+test("discount on the price guide: by condition, in the guide's currency", () => {
+  const sek = (value) => ({ value, currency: "SEK" });
+  const g = { byGrade: { "Mint (M)": sek(400), "Near Mint (NM or M-)": sek(358), "Very Good Plus (VG+)": sek(274) } };
+  const same = guideDiscount({ price: sek(100), condition: "Near Mint (NM or M-)" }, g);
+  assert.deepEqual(same.guide, sek(358));
+  assert.equal(Math.round(same.saving * 100), 72);
+  // A Discogs shop abroad: the listing says what it costs in your currency.
+  const abroad = guideDiscount({ price: aud(20), mine: sek(140), condition: "Mint (M)" }, g);
+  assert.equal(abroad.saving, 0.65);
+  assert.deepEqual(abroad.guide, aud(57.14));
+  // A webshop's new record (graded Mint), priced in AUD: needs the exchange rate.
+  assert.deepEqual(guideDiscount(webshop(aud(20)), g), { guide: null, saving: null });
+  assert.equal(guideDiscount(webshop(aud(20)), g, 7).saving, 0.65);
+  // Unknown: second hand with no grade, a grade the guide doesn't price, no guide.
+  assert.equal(guideDiscount(webshop(aud(20), "Second hand"), g, 7).saving, null);
+  assert.equal(guideDiscount({ price: sek(100), condition: "Good (G)" }, g).saving, null);
+  assert.equal(guideDiscount({ price: sek(100), condition: "Mint (M)" }, null).saving, null);
+  // Dearer than the guide: a negative discount, so it sorts last.
+  assert.ok(guideDiscount({ price: sek(500), condition: "Mint (M)" }, g).saving < 0);
 });
