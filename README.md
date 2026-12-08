@@ -58,7 +58,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    and checks first the copies likely to be furthest under their going rate. Rare records (more people
    want them than have them) get a look too. Bargains show up as they're found, and the hunt keeps going
    until every record worth a look is checked, or you tap **Stop hunting**; **Keep hunting** carries on
-   later. Tap the tag button on a shop's page for bargains in just that shop.
+   later. It also carries on while you use the rest of the app, going after whatever you're doing there:
+   the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
+   must-buy pops up as a message. Tap the tag button on a shop's page for bargains in just that shop.
    - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's half the going
      rate or less (and at least a postage off), or, without the price guide, a Mint or Near Mint copy
      that's the cheapest of 15 or more on Discogs, of a record at least half as many people want as have.

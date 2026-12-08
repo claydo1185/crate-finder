@@ -18,6 +18,12 @@ export class DiscogsError extends Error {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const abortError = () => new DOMException("Stopped", "AbortError");
 
+/** How urgent a request is: 2 ahead of the queue, 1 in turn, 0 in the background. */
+function rank(priority) {
+  const p = typeof priority === "function" ? priority() : priority;
+  return p === "low" ? 0 : p ? 2 : 1;
+}
+
 /**
  * Starts at most `max` requests per rolling `windowMs`, `concurrency` at a time, and paces them:
  * a burst of up to `burst`, then one every `intervalMs`. (Discogs cuts off bursts of ~25 quick requests,
@@ -35,10 +41,14 @@ class Limiter {
     this.blockedUntil = 0;
   }
 
+  /**
+   * priority: true (ahead of the queue), false, or "low" (only when nothing else is waiting, for
+   * work in the background), or a function saying which, asked again whenever a request can start.
+   */
   run(fn, { signal, priority = false } = {}) {
     return new Promise((resolve, reject) => {
-      const job = { fn, resolve, reject, signal };
-      if (priority) this.queue.unshift(job);
+      const job = { fn, resolve, reject, signal, priority };
+      if (rank(priority) === 2) this.queue.unshift(job);
       else this.queue.push(job);
       signal?.addEventListener("abort", () => {
         const i = this.queue.indexOf(job);
@@ -80,7 +90,14 @@ class Limiter {
         }, wait);
         return;
       }
-      const job = this.queue.shift();
+      // The first of the most urgent requests waiting.
+      let at = 0;
+      let best = -1;
+      this.queue.forEach((j, i) => {
+        const r = rank(j.priority);
+        if (r > best) [at, best] = [i, r];
+      });
+      const [job] = this.queue.splice(at, 1);
       if (job.signal?.aborted) {
         job.reject(abortError());
         continue;
@@ -139,7 +156,7 @@ export async function request(path, params = {}, { signal, priority = false } = 
       res = await limiter.run(() => {
         startedAt = Date.now();
         return fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" });
-      }, { signal, priority: priority || attempt > 0 });
+      }, { signal, priority: attempt > 0 || priority });
     } catch (err) {
       if (err.name === "AbortError") throw err;
       if (attempt >= 5 || !navigator.onLine) throw new DiscogsError("Couldn't reach Discogs. Check your connection.", 0);
@@ -239,24 +256,34 @@ const loading = new Map(); // seller -> the load in progress
  * A seller's stock, newest first, streamed in batches.
  * onBatch(listings) gets each new batch (cached stock first); onProgress({loaded, total, done, cachedAt}).
  * needWants: stock saved before listings had wantlist counts isn't good enough (Bargain Hunter).
- * Two screens asking for the same shop at once share one download: the second waits for the first.
+ * background(): true while nobody's looking at this load (a hunt on another screen): its requests then
+ * wait for everyone else's.
+ * Two screens asking for the same shop at once share one download: the second waits for the first,
+ * which no longer counts as background.
  */
 export async function loadInventory(seller, opts = {}) {
   const key = seller.toLowerCase();
   while (loading.has(key)) {
-    await loading.get(key).catch(() => {});
+    const other = loading.get(key);
+    other.wanted = true;
+    await other.job.catch(() => {});
     if (opts.signal?.aborted) throw abortError();
   }
-  const job = loadInventoryNow(seller, opts);
-  loading.set(key, job);
+  const entry = { job: null, wanted: false };
+  const background = opts.background || (() => false);
+  entry.job = loadInventoryNow(seller, { ...opts, low: () => !entry.wanted && background() });
+  loading.set(key, entry);
   try {
-    return await job;
+    return await entry.job;
   } finally {
-    if (loading.get(key) === job) loading.delete(key);
+    if (loading.get(key) === entry) loading.delete(key);
   }
 }
 
-async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false } = {}) {
+async function loadInventoryNow(seller, {
+  onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false, low = () => false,
+} = {}) {
+  const pri = (p) => () => (low() ? "low" : p);
   const key = `inv:${seller.toLowerCase()}`;
   let cached = forceFull ? null : await idb.get(key);
   // Stock saved by an older version: fine for a few hours, then read again in full to get the new fields.
@@ -282,7 +309,7 @@ async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () =>
     const fresh = [];
     let total = cached.total;
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const body = await inventoryPage(seller, page, { signal, priority: true });
+      const body = await inventoryPage(seller, page, { signal, priority: pri(true) });
       total = body.pagination.items;
       const batch = body.listings.map((l) => compact(l, seller));
       const added = batch.filter((l) => !known.has(l.id));
@@ -299,7 +326,7 @@ async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () =>
 
   // Whole stock (up to 10,000): page 1 first, then the rest in parallel within the rate limit.
   const sort = await wholeStockSort(seller, signal);
-  const first = await inventoryPage(seller, 1, { signal, priority: true }, sort);
+  const first = await inventoryPage(seller, 1, { signal, priority: pri(true) }, sort);
   const total = first.pagination.items;
   const pages = Math.min(first.pagination.pages, MAX_PAGES);
   const byPage = [first.listings.map((l) => compact(l, seller))];
@@ -308,7 +335,7 @@ async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () =>
   onProgress({ loaded, total, done: pages <= 1, cachedAt: null });
   const rest = [];
   for (let page = 2; page <= pages; page += 1) {
-    rest.push(inventoryPage(seller, page, { signal }, sort).then((body) => {
+    rest.push(inventoryPage(seller, page, { signal, priority: pri(false) }, sort).then((body) => {
       const batch = body.listings.map((l) => compact(l, seller));
       byPage[page - 1] = batch;
       loaded += batch.length;
@@ -356,11 +383,6 @@ const GUIDE_RETRY_MS = 864e5;
 /** True when your account had no price guide in the last day, so don't ask for it. */
 export function guidesOff() {
   return Date.now() - prefs.get("guideOffAt", 0) < GUIDE_RETRY_MS;
-}
-
-/** You've filled in your seller settings: ask for the guide again. */
-export function retryGuides() {
-  prefs.del("guideOffAt");
 }
 
 /**

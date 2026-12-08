@@ -187,7 +187,7 @@ async function onRoute() {
   }
   if (route.name !== "map") closeSheet();
   if (route.name !== "shops") stopShopCheck();
-  if (route.name !== "bargains") stopHunt();
+  huntBadge(); // a hunt carries on while you use the rest of the app
   if (route.name === "map") showMap();
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
@@ -315,7 +315,7 @@ function onAccountsClick(e) {
   const rerender = () => renderAccounts(el, setup);
   if (act === "sp-in") sp.login();
   if (act === "sp-out") { sp.signOut(); rerender(); }
-  if (act === "dg-out") { dg.setToken(""); prefs.del("discogsUser"); discogsUser = ""; rerender(); }
+  if (act === "dg-out") { stopHunt(); dg.setToken(""); prefs.del("discogsUser"); discogsUser = ""; rerender(); }
   if (act === "pl-all") { prefs.set("skipped", []); prefs.del("selected"); rerender(); }
   if (act === "pl-none") {
     prefs.set("skipped", (sp.cachedPlaylists() || []).filter((p) => p.readable).map((p) => p.id));
@@ -325,6 +325,8 @@ function onAccountsClick(e) {
   if (act === "pl-reload") { prefs.del("playlists"); rerender(); }
   if (act === "done") go("#/map");
   if (act === "clear") {
+    stopHunt();
+    bz.market.clear();
     idb.clear().then(() => {
       indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
       shopCounts.clear();
@@ -1664,7 +1666,6 @@ $("#view-shops").addEventListener("click", (e) => {
 const MARKETS_READ = 3000; // saved price checks to look up when the screen opens
 const KEEP_MS = 7 * dg.DAY_MS; // how long a checked price is good for learning and ranking
 const FRESH_MS = 1800; // how long a bargain just found glows (the "found" animation in app.css)
-const SELLER_SETTINGS = "https://www.discogs.com/settings/seller";
 const bz = {
   scope: "", shops: [], missing: [], present: new Set(),
   pool: [], seen: new Set(), // the stock read so far: [{l, shop}], and which listings are in it
@@ -1803,16 +1804,20 @@ async function refreshBargains() {
 async function renderBargains() {
   await shops.load();
   const scope = route.arg && shops.get(route.arg) ? route.arg : "";
-  if (hunt && hunt.scope !== scope) stopHunt();
+  if (hunt && hunt.scope !== scope) {
+    const was = hunt.scope ? shops.get(hunt.scope)?.name : "";
+    stopHunt();
+    toast(`Stopped the hunt ${was ? `at ${was}` : "in shops near you"}. Tap Hunt to look here.`, 5000);
+  }
+  // Bargains you've seen stay seen; ones a hunt found while you were away glow as they appear.
+  if (scope !== bz.scope) bz.shown = new Map();
   bz.scope = scope;
   bz.head = bz.list = "";
-  bz.shown = new Map();
   for (const [k, m] of bz.market) if (!m) bz.market.delete(k); // prices checked elsewhere since
   render($("#view-bargains"), html`
     <header class="page-head"><h1>Bargains</h1><div id="bz-scope"></div></header>
     <div id="bz-head"></div>
     <div id="bz-status" class="status muted small"></div>
-    <div id="bz-tip"></div>
     <div id="bz-list"></div>`);
   drawBargains(true);
   if (hunt) return; // a hunt is filling in the pool: keep it
@@ -1881,7 +1886,6 @@ function drawBargains(force = false) {
   const { below, cheapest, checked, must } = bargainsFound();
   const unchecked = bz.groups.length - checked;
   const format = currentFormat();
-  const guideOff = dg.guidesOff();
 
   render($("#bz-scope", el), shop
     ? html`<p class="muted">Records at <b>${shop.name}</b> that cost well below what they go for on Discogs, for their condition.
@@ -1911,7 +1915,7 @@ function drawBargains(force = false) {
       : h.current ? `Checking “${h.current.title}”` : h.reading ? "Reading the stock" : "Finishing";
     const left = h.stockDone && unchecked ? ` · ${huntTime(unchecked)} to go` : "";
     status = `${now}… ${plural(found, "bargain")} so far${must ? ` (${num(must)} must-buy)` : ""} · ${num(checked)} of ${num(bz.groups.length)} checked${left}${reading}.`
-      + " Keep this screen open.";
+      + " It carries on while you use the rest of the app.";
     const stock = h.stockDone ? 1 : (h.readIdx + h.pct / 100) / Math.max(1, h.nShops);
     bar = Math.min(stock, checked / Math.max(1, bz.groups.length)); // done when the stock is read and every record checked
   } else if (!bz.shops.length) {
@@ -1928,18 +1932,6 @@ function drawBargains(force = false) {
   const statusEl = $("#bz-status", el);
   render(statusEl, html`${bar != null ? html`<div class="progress"><span style="width:${Math.max(3, Math.round(bar * 100))}%"></span></div>` : ""}
     <p>${[status, ...failed].join(" ")}</p>`);
-
-  const tip = guideOff ? html`<div class="tip"><b>For prices by condition, fill in your Discogs seller settings.</b>
-    Discogs only shares its price guide (what copies in each condition sell for) with accounts that have seller settings.
-    Filling them in doesn't put anything up for sale. Until then, this finds great copies that are the cheapest on Discogs,
-    but can't say by how much.
-    <span class="tip-links"><a href="${SELLER_SETTINGS}" target="_blank" rel="noopener">Open seller settings</a> ·
-    <button type="button" class="link" data-act="guide-retry">I've filled them in</button></span></div>` : "";
-  const tipSig = fmt(tip);
-  if ($("#bz-tip", el).dataset.sig !== tipSig) {
-    $("#bz-tip", el).innerHTML = tipSig;
-    $("#bz-tip", el).dataset.sig = tipSig;
-  }
 
   bz.byKey = new Map([...below, ...cheapest].map((item) => [`${item.l.seller}:${item.l.id}`, item]));
   bz.playTargets = new Map([...bz.byKey].map(([k, { l }]) => [k, { title: l.title, artist: l.artist }]));
@@ -1995,7 +1987,12 @@ async function startHunt() {
     if (!h.ctrl.signal.aborted) {
       bz.ready = loadPool().then(refreshBargains); // drop records sold since, and sort again
       await bz.ready;
+      if (huntAway()) {
+        const { below, cheapest } = bargainsFound();
+        toast(`Bargain hunt done: ${plural(below.length + cheapest.length, "bargain")}. They're on the Bargains tab.`, 5000);
+      }
     } else drawBargains(true);
+    huntBadge();
   }
 }
 
@@ -2019,6 +2016,7 @@ async function readStock(h) {
         await Promise.all(shops.linksFor(shop).map((u) => dg.loadInventory(u, {
           signal: h.ctrl.signal,
           needWants: true,
+          background: huntAway,
           onBatch: (batch) => {
             if (hunt === h && poolAdd(batch.map((l) => ({ l, shop })))) huntNudge(h);
           },
@@ -2069,7 +2067,7 @@ async function huntPrices(h) {
       drawBargains();
       try {
         const maxAge = stale ? dg.DAY_MS : KEEP_MS;
-        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: true, maxAge }));
+        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: huntPriority, maxAge }));
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401 || err.status === 0) {
@@ -2092,6 +2090,7 @@ async function huntPrices(h) {
         sinceLearnt = 0;
       }
       drawBargains();
+      huntBadge(true);
     }
   } finally {
     h.current = null;
@@ -2101,6 +2100,51 @@ async function huntPrices(h) {
 function stopHunt() {
   hunt?.ctrl.abort();
   hunt = null;
+  huntBadge();
+}
+
+/** You're not looking at the hunt (it carries on while you use the rest of the app). */
+const huntAway = () => route.name !== "bargains";
+/** Price checks go ahead of the hunt's own stock reading; elsewhere, after anything you're doing. */
+const huntPriority = () => (huntAway() ? "low" : true);
+
+const toldMustBuys = new Set();
+
+/**
+ * The Bargains tab, while you're elsewhere: a pulsing dot while a hunt runs, and how many bargains it
+ * found that you haven't seen. tell: also say when a must-buy turns up (one at a time).
+ */
+function huntBadge(tell = false) {
+  const tab = $('#tabs a[data-tab="bargains"]');
+  if (!tab) return;
+  const away = huntAway();
+  let unseen = 0;
+  if (away) {
+    const { below, cheapest } = bargainsFound();
+    for (const item of [...below, ...cheapest]) {
+      const k = `${item.l.seller}:${item.l.id}`;
+      if (bz.shown.has(k)) continue;
+      unseen += 1;
+      if (tell && item.v.must && !toldMustBuys.has(k)) {
+        toldMustBuys.add(k);
+        tell = false;
+        toast(`Must buy: “${item.l.title}” at ${item.shop.name}. It's on the Bargains tab.`, 6000);
+      }
+    }
+  }
+  tab.classList.toggle("hunting", !!hunt && away);
+  let badge = $(".badge", tab);
+  if (!unseen) {
+    badge?.remove();
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement("b");
+    badge.className = "badge";
+    tab.append(badge);
+  }
+  badge.textContent = unseen > 99 ? "99+" : String(unseen);
+  badge.setAttribute("aria-label", `${unseen} new`);
 }
 
 $("#view-bargains").addEventListener("click", (e) => {
@@ -2111,12 +2155,6 @@ $("#view-bargains").addEventListener("click", (e) => {
   if (e.target.closest("[data-act=stop-hunt]")) {
     stopHunt();
     drawBargains(true);
-    return;
-  }
-  if (e.target.closest("[data-act=guide-retry]")) {
-    dg.retryGuides();
-    for (const [k, m] of bz.market) if (!m?.guide?.byGrade || !Object.keys(m.guide.byGrade).length) bz.market.delete(k);
-    refreshBargains().then(() => toast("Tap the hunt button to check the prices again."));
     return;
   }
   const cover = e.target.closest("[data-play]");

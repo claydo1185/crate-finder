@@ -536,8 +536,6 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .must .item .why, .must .item .p .deal.good { color: #1b1a17; }
 .must .item .why b { text-transform: uppercase; letter-spacing: 0.04em; }
 .must-tag { background: #ffd60a; color: #1b1a17 !important; padding: 1px 6px; border-radius: 6px; }
-#bz-tip .tip { margin: 0 0 12px; }
-.tip-links { display: block; margin-top: 6px; }
 .results .sub { margin: -6px 0 8px; }
 
 /* ---------------- listing card for staff ---------------- */
@@ -598,6 +596,36 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
   text-decoration: none;
 }
 .tabs a.on { color: var(--accent); }
+/* Bargains tab while a hunt runs elsewhere: a pulsing dot, and how many bargains you haven't seen. */
+.tabs a { position: relative; }
+.tabs a.hunting::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: calc(50% + 9px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 0.9s ease-in-out infinite alternate;
+}
+.tabs .badge {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 6px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ffd60a;
+  color: #1b1a17;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.tabs a.hunting .badge { left: calc(50% + 14px); }
+@media (prefers-reduced-motion: reduce) { .tabs a.hunting::before { animation: none; } }
 .toast {
   position: fixed;
   z-index: 3000;
