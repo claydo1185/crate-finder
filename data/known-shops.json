@@ -354,7 +354,10 @@
    "lat": -33.880633,
    "lon": 151.214756,
    "website": "",
-   "discogs": []
+   "discogs": [
+    "recordstoresydney"
+   ],
+   "how": "checked by hand"
   },
   {
    "osm": "node/4840006621",
@@ -395,7 +398,10 @@
    "lat": -33.872483,
    "lon": 151.206351,
    "website": "https://redeye.com.au/",
-   "discogs": []
+   "discogs": [
+    "redme2000"
+   ],
+   "how": "checked by hand"
   },
   {
    "osm": "node/13752288304",
@@ -403,7 +409,10 @@
    "lat": -33.808434,
    "lon": 151.183922,
    "website": "https://rockyroadrecords.com.au/",
-   "discogs": []
+   "discogs": [
+    "RockyRoadRecordsAU"
+   ],
+   "how": "checked by hand"
   },
   {
    "osm": "node/11664063114",
@@ -411,7 +420,10 @@
    "lat": -33.911561,
    "lon": 151.158913,
    "website": "",
-   "discogs": []
+   "discogs": [
+    "RPMSydney"
+   ],
+   "how": "checked by hand"
   },
   {
    "osm": "node/7271858006",
