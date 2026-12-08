@@ -60,10 +60,8 @@ export const CHEAPEST_MIN_FOR_SALE = 5;
 export const MIN_WANTS = 10;
 /** ...unless more people want it than have it: a rare record, so it gets a look from this many. */
 export const RARE_WANTS = 3;
-/** A must-buy is at least this much under the going rate for its condition... */
+/** A must-buy is at least this much under the going rate for its condition. */
 export const MUST_BUY_SHARE = 0.6;
-/** ...and saves at least this many postages. */
-export const MUST_BUY_POSTAGES = 1.5;
 /** Without the guide, a must-buy is a Mint or Near Mint copy that's the cheapest of this many on Discogs... */
 export const MUST_BUY_FOR_SALE = 20;
 /** ...of a record at least this many people want, and that at least MUST_BUY_DEMAND as many want as have. */
@@ -90,11 +88,12 @@ export function huntScore(l, grades = HUNT_GRADES) {
  * Discogs currency); stats is the cheapest copy for sale now, in any condition (includes this one).
  * Returns null, or
  *   {kind: "below", saving, worth, grade, must}: at least BARGAIN_SHARE under the guide for its
- *     condition (worth is the guide in the shop's currency), and by a worthwhile amount;
+ *     condition (worth is the guide in the shop's currency). Postage doesn't come into it: you buy
+ *     in the shop;
  *   {kind: "cheapest", forSale, grade, must}: no guide, but cheaper than every other copy for sale,
  *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
- * must: too good to leave. At least MUST_BUY_SHARE under the going rate and MUST_BUY_POSTAGES
- *   postages off; or (no guide) a Mint or Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more,
+ * must: too good to leave. At least MUST_BUY_SHARE under the going rate; or (no guide) a Mint or
+ *   Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more,
  *   of a record at least MUST_BUY_WANTS people want, and at least two thirds as many want as have
  *   (so copies sell).
  */
@@ -110,10 +109,8 @@ export function bargainVerdict(l, market) {
     if (mine?.value > 0) {
       const worth = { value: Math.round(((ref.value * p.value) / mine.value) * 100) / 100, currency: p.currency };
       const saving = 1 - mine.value / ref.value;
-      const enough = worth.value - p.value >= (POSTAGE[p.currency] ?? 0) / 2; // not 2 off a 6 record
-      if (saving < BARGAIN_SHARE || !enough) return null;
-      const must = saving >= MUST_BUY_SHARE && worth.value - p.value >= MUST_BUY_POSTAGES * (POSTAGE[p.currency] ?? 10);
-      return { kind: "below", saving, worth, grade, must };
+      if (saving < BARGAIN_SHARE) return null;
+      return { kind: "below", saving, worth, grade, must: saving >= MUST_BUY_SHARE };
     }
   }
   const s = market.stats;

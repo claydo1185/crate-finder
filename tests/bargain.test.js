@@ -21,9 +21,9 @@ test("condition counts: the same price is no bargain for a worn copy", () => {
   assert.equal(bargainVerdict(listing(aud(20), "Very Good (VG)"), g), null);
 });
 
-test("not far enough below, or too little money to matter", () => {
+test("not far enough below; postage doesn't come into it (you buy in the shop)", () => {
   assert.equal(bargainVerdict(listing(aud(32), "Mint (M)"), guide({ "Mint (M)": aud(40) })), null); // 20% off
-  assert.equal(bargainVerdict(listing(aud(3), "Mint (M)"), guide({ "Mint (M)": aud(8) })), null); // A$5 off
+  assert.equal(bargainVerdict(listing(aud(3), "Mint (M)"), guide({ "Mint (M)": aud(8) })).kind, "below"); // A$5 off is 62% off
 });
 
 test("guide in your Discogs currency, shop in another", () => {
@@ -72,7 +72,7 @@ test("must-buys: well under half the going rate, or the cheapest of many near-mi
   assert.equal(bargainVerdict(listing(aud(22), "Near Mint (NM or M-)"), g).must, true); // 63% off, A$38 off
   assert.equal(bargainVerdict(listing(aud(25), "Near Mint (NM or M-)"), g).must, false); // 58% off: a bargain, not a must
   assert.equal(bargainVerdict(listing(aud(38), "Near Mint (NM or M-)"), g).must, false); // 37% off: a bargain
-  assert.equal(bargainVerdict(listing(aud(10), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(30) })).must, false); // A$20 off: too little
+  assert.equal(bargainVerdict(listing(aud(10), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(30) })).must, true); // 67% off, however few dollars
   const nm = (extra, forSale = 20) => bargainVerdict(listing(aud(19.95), "Near Mint (NM or M-)", extra), stats(19.95, forSale));
   assert.equal(nm({ want: 300, have: 400 }).must, true);
   assert.equal(nm({ want: 300, have: 500 }).must, false); // under two thirds as many want it as have it
