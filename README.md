@@ -53,18 +53,19 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
 5. **Bargains.** Finds records in shops near you that cost well below what they go for on Discogs,
    for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
    while it does, checks the prices of the records most likely to be bargains. Discogs only gives prices
-   one record at a time (about one a second), so the order matters: the app learns what records go for
-   from every price it checks (from how many people want and have each record, its format and its age),
-   and checks first the copies likely to be furthest under their going rate. Rare records (more people
-   want them than have them) get a look too. Bargains show up as they're found, and the hunt keeps going
+   one record at a time (about one a second), so the order matters: it checks the copies listed longest
+   ago first (their prices are the likeliest to be out of date), then the most wanted on Discogs, then
+   the cheapest. Rare records (more people want them than have them) get a look too. Bargains show up
+   as they're found, and the hunt keeps going
    until every record worth a look is checked, or you tap **Stop hunting**; **Keep hunting** carries on
    later. It also carries on while you use the rest of the app, going after whatever you're doing there:
    the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
    must-buy pops up as a message. If Discogs asks for a pause or the connection drops, the hunt waits
    (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
-   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's half the going
-     rate or less (and at least a postage off), or, without the price guide, a Mint or Near Mint copy
-     that's the cheapest of 15 or more on Discogs, of a record at least half as many people want as have.
+   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's at least 60%
+     under the going rate (and at least one and a half postages off), or, without the price guide, a
+     Mint or Near Mint copy that's the cheapest of 20 or more on Discogs, of a record at least 50 people
+     want, and at least two thirds as many want as have.
    - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
      same condition usually sells for on Discogs, and by at least half the postage. A worn copy is only a
      bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
@@ -130,7 +131,6 @@ css/app.css           styles (light and dark)
 js/app.js             screens: map, shop card, results, my shops, settings
 js/match.js           matching Discogs listings to playlist songs (pure, tested)
 js/price.js           "is this a good price?", bargains and must-buys (pure, tested)
-js/value.js           what records go for, learned from checked prices: the hunt's order (pure, tested)
 js/discogs.js         Discogs API: stock, users, rate limiting
 js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer

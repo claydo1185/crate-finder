@@ -60,10 +60,15 @@ export const CHEAPEST_MIN_FOR_SALE = 5;
 export const MIN_WANTS = 10;
 /** ...unless more people want it than have it: a rare record, so it gets a look from this many. */
 export const RARE_WANTS = 3;
-/** A must-buy: at most this share of the going rate for its condition (and a worthwhile sum off). */
-export const MUST_BUY_SHARE = 0.5;
-/** Without the guide, a must-buy is a near-mint copy that's the cheapest of this many on Discogs... */
-export const MUST_BUY_FOR_SALE = 15;
+/** A must-buy is at least this much under the going rate for its condition... */
+export const MUST_BUY_SHARE = 0.6;
+/** ...and saves at least this many postages. */
+export const MUST_BUY_POSTAGES = 1.5;
+/** Without the guide, a must-buy is a Mint or Near Mint copy that's the cheapest of this many on Discogs... */
+export const MUST_BUY_FOR_SALE = 20;
+/** ...of a record at least this many people want, and that at least MUST_BUY_DEMAND as many want as have. */
+export const MUST_BUY_WANTS = 50;
+export const MUST_BUY_DEMAND = 2 / 3;
 
 /**
  * Which records to check first, from what the shop's stock already says (no extra requests):
@@ -88,9 +93,10 @@ export function huntScore(l, grades = HUNT_GRADES) {
  *     condition (worth is the guide in the shop's currency), and by a worthwhile amount;
  *   {kind: "cheapest", forSale, grade, must}: no guide, but cheaper than every other copy for sale,
  *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
- * must: too good to leave. Half the going rate or less, and at least a postage off; or (no guide) a
- *   Mint or Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more, of a record that at least
- *   half as many people want as have (so copies sell).
+ * must: too good to leave. At least MUST_BUY_SHARE under the going rate and MUST_BUY_POSTAGES
+ *   postages off; or (no guide) a Mint or Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more,
+ *   of a record at least MUST_BUY_WANTS people want, and at least two thirds as many want as have
+ *   (so copies sell).
  */
 export function bargainVerdict(l, market) {
   const p = l?.price;
@@ -106,7 +112,7 @@ export function bargainVerdict(l, market) {
       const saving = 1 - mine.value / ref.value;
       const enough = worth.value - p.value >= (POSTAGE[p.currency] ?? 0) / 2; // not 2 off a 6 record
       if (saving < BARGAIN_SHARE || !enough) return null;
-      const must = saving >= MUST_BUY_SHARE && worth.value - p.value >= (POSTAGE[p.currency] ?? 10);
+      const must = saving >= MUST_BUY_SHARE && worth.value - p.value >= MUST_BUY_POSTAGES * (POSTAGE[p.currency] ?? 10);
       return { kind: "below", saving, worth, grade, must };
     }
   }
@@ -115,6 +121,7 @@ export function bargainVerdict(l, market) {
   if (!low || low.currency !== p.currency) return null;
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
   if (!cheapest || !CHEAPEST_GRADES.has(grade) || !((s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE)) return null;
-  const must = (grade === "M" || grade === "NM or M-") && s.forSale >= MUST_BUY_FOR_SALE && l.want * 2 >= (l.have || 0) && l.want > 0;
+  const must = (grade === "M" || grade === "NM or M-") && s.forSale >= MUST_BUY_FOR_SALE
+    && l.want >= MUST_BUY_WANTS && l.want >= MUST_BUY_DEMAND * (l.have || 0);
   return { kind: "cheapest", forSale: s.forSale, grade, must };
 }

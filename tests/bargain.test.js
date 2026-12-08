@@ -67,14 +67,17 @@ test("check wanted, scarce, cheap records first", () => {
   assert.equal(huntScore(listing(aud(12), "Mint (M)", { want: undefined })), 0); // stock saved before want counts
 });
 
-test("must-buys: half the going rate, or the cheapest of many near-mint copies of a wanted record", () => {
+test("must-buys: well under half the going rate, or the cheapest of many near-mint copies of a wanted record", () => {
   const g = guide({ "Near Mint (NM or M-)": aud(60) });
-  assert.equal(bargainVerdict(listing(aud(25), "Near Mint (NM or M-)"), g).must, true); // 58% off, A$35 off
+  assert.equal(bargainVerdict(listing(aud(22), "Near Mint (NM or M-)"), g).must, true); // 63% off, A$38 off
+  assert.equal(bargainVerdict(listing(aud(25), "Near Mint (NM or M-)"), g).must, false); // 58% off: a bargain, not a must
   assert.equal(bargainVerdict(listing(aud(38), "Near Mint (NM or M-)"), g).must, false); // 37% off: a bargain
-  assert.equal(bargainVerdict(listing(aud(10), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(24) })).must, false); // A$14 off: too little
-  const nm = (extra) => bargainVerdict(listing(aud(19.95), "Near Mint (NM or M-)", extra), stats(19.95, 20));
-  assert.equal(nm({ want: 300, have: 500 }).must, true);
-  assert.equal(nm({ want: 300, have: 2000 }).must, false); // plenty of people have it
-  assert.equal(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 300, have: 500 }), stats(19.95, 20)).must, false); // VG+
-  assert.equal(bargainVerdict(listing(aud(19.95), "Mint (M)", { want: 300, have: 500 }), stats(19.95, 9)).must, false); // too few to beat
+  assert.equal(bargainVerdict(listing(aud(10), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(30) })).must, false); // A$20 off: too little
+  const nm = (extra, forSale = 20) => bargainVerdict(listing(aud(19.95), "Near Mint (NM or M-)", extra), stats(19.95, forSale));
+  assert.equal(nm({ want: 300, have: 400 }).must, true);
+  assert.equal(nm({ want: 300, have: 500 }).must, false); // under two thirds as many want it as have it
+  assert.equal(nm({ want: 40, have: 50 }).must, false); // too few people want it
+  assert.equal(nm({ want: 300, have: 400 }, 19).must, false); // too few copies to beat
+  assert.equal(nm({ want: 60, have: 108 }, 16).must, false); // was a must-buy under the old rules
+  assert.equal(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 300, have: 400 }), stats(19.95, 20)).must, false); // VG+
 });
