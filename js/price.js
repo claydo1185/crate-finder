@@ -62,9 +62,11 @@ export const MIN_WANTS = 10;
 export const RARE_WANTS = 3;
 /** A must-buy is at least this much under the going rate for its condition. */
 export const MUST_BUY_SHARE = 0.6;
-/** Without the guide, a must-buy is a Mint or Near Mint copy that's the cheapest of this many on Discogs... */
-export const MUST_BUY_FOR_SALE = 20;
-/** ...of a record at least this many people want, and that at least MUST_BUY_DEMAND as many want as have. */
+/**
+ * Without the guide, a must-buy is a Mint or Near Mint copy that's the cheapest on Discogs, of a record
+ * at least this many people want, and that at least MUST_BUY_DEMAND as many want as have. (How many
+ * copies are for sale doesn't come into it: records with lots for sale are ones lots of people have.)
+ */
 export const MUST_BUY_WANTS = 50;
 export const MUST_BUY_DEMAND = 2 / 3;
 
@@ -93,9 +95,8 @@ export function huntScore(l, grades = HUNT_GRADES) {
  *   {kind: "cheapest", forSale, grade, must}: no guide, but cheaper than every other copy for sale,
  *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
  * must: too good to leave. At least MUST_BUY_SHARE under the going rate; or (no guide) a Mint or
- *   Near Mint copy, the cheapest of MUST_BUY_FOR_SALE or more,
- *   of a record at least MUST_BUY_WANTS people want, and at least two thirds as many want as have
- *   (so copies sell).
+ *   Near Mint copy that's the cheapest on Discogs, of a record at least MUST_BUY_WANTS people want,
+ *   and at least two thirds as many want as have (so copies sell).
  */
 export function bargainVerdict(l, market) {
   const p = l?.price;
@@ -118,7 +119,7 @@ export function bargainVerdict(l, market) {
   if (!low || low.currency !== p.currency) return null;
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
   if (!cheapest || !CHEAPEST_GRADES.has(grade) || !((s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE)) return null;
-  const must = (grade === "M" || grade === "NM or M-") && s.forSale >= MUST_BUY_FOR_SALE
-    && l.want >= MUST_BUY_WANTS && l.want >= MUST_BUY_DEMAND * (l.have || 0);
+  const must = (grade === "M" || grade === "NM or M-") && l.want >= MUST_BUY_WANTS
+    && l.want >= MUST_BUY_DEMAND * (l.have || 0);
   return { kind: "cheapest", forSale: s.forSale, grade, must };
 }

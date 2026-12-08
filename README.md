@@ -64,8 +64,8 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
    - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's at least 60%
      under the going rate, or, without the price guide, a
-     Mint or Near Mint copy that's the cheapest of 20 or more on Discogs, of a record at least 50 people
-     want, and at least two thirds as many want as have.
+     Mint or Near Mint copy that's the cheapest on Discogs, of a record at least 50 people want, and at
+     least two thirds as many want as have (so it's scarce for how wanted it is).
    - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
      same condition usually sells for on Discogs (postage doesn't come into it: you buy in the shop). A worn copy is only a
      bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose

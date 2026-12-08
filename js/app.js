@@ -1850,7 +1850,7 @@ function bargainRow(item, showShop, fresh = false) {
 }
 
 /** The bargain in words, for the staff card. */
-function bargainText({ v, at }) {
+function bargainText({ l, v, at }) {
   const name = GRADE_NAMES[v.grade] || v.grade;
   const when = at && Date.now() - at > dg.DAY_MS ? html` Prices checked ${ago(at)}: a hunt checks them again first.` : "";
   if (v.kind === "below") {
@@ -1858,7 +1858,7 @@ function bargainText({ v, at }) {
       about ${about(v.worth)} on Discogs (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.${when}`;
   }
   return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheapest on Discogs"}</b> · cheaper than the other
-    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${v.must ? " Lots of people want it, too." : ""}
+    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${v.must ? ` ${num(l.want)} people want it on Discogs and ${num(l.have || 0)} have it, so copies sell.` : ""}
     Discogs doesn't tell apps what the others cost.${when}`;
 }
 

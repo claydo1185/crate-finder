@@ -67,7 +67,7 @@ test("check wanted, scarce, cheap records first", () => {
   assert.equal(huntScore(listing(aud(12), "Mint (M)", { want: undefined })), 0); // stock saved before want counts
 });
 
-test("must-buys: well under half the going rate, or the cheapest of many near-mint copies of a wanted record", () => {
+test("must-buys: well under half the going rate, or the cheapest near-mint copy of a wanted record", () => {
   const g = guide({ "Near Mint (NM or M-)": aud(60) });
   assert.equal(bargainVerdict(listing(aud(22), "Near Mint (NM or M-)"), g).must, true); // 63% off, A$38 off
   assert.equal(bargainVerdict(listing(aud(25), "Near Mint (NM or M-)"), g).must, false); // 58% off: a bargain, not a must
@@ -77,7 +77,9 @@ test("must-buys: well under half the going rate, or the cheapest of many near-mi
   assert.equal(nm({ want: 300, have: 400 }).must, true);
   assert.equal(nm({ want: 300, have: 500 }).must, false); // under two thirds as many want it as have it
   assert.equal(nm({ want: 40, have: 50 }).must, false); // too few people want it
-  assert.equal(nm({ want: 300, have: 400 }, 19).must, false); // too few copies to beat
-  assert.equal(nm({ want: 60, have: 108 }, 16).must, false); // was a must-buy under the old rules
+  assert.equal(nm({ want: 174, have: 210 }, 6).must, true); // a few copies, but people want it as much as have it
+  assert.equal(nm({ want: 149, have: 327 }, 23).must, false); // lots for sale, because lots of people have it
+  assert.equal(nm({ want: 300, have: 400 }, 4), null); // too few copies to beat: not a bargain at all
+  assert.equal(nm({ want: 60, have: 108 }, 16).must, false); // was a must-buy under the first rules
   assert.equal(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 300, have: 400 }), stats(19.95, 20)).must, false); // VG+
 });
