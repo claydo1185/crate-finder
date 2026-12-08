@@ -20,6 +20,9 @@ It's a web app that runs in your phone's browser. Add it to your home screen: in
      means a different mix or edition of something you play.
    - **Artists you play**: other records by artists on your playlists.
    - Use the playlist chips to show only one playlist's matches.
+   - **Sort by** recently added (when you added the song on Spotify), cost, year released (the year
+     of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
+     the same record are one row, cheapest first.
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
 
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app

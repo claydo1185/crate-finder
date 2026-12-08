@@ -4,6 +4,7 @@ import { idb, prefs } from "./store.js";
 export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
 const SCOPES = "playlist-read-private playlist-read-collaborative";
 const API = "https://api.spotify.com/v1";
+const TRACKS_VERSION = 2; // bump when saved playlist tracks gain fields (2: addedAt)
 
 export function redirectUri() {
   return location.origin + location.pathname.replace(/index\.html$/, "");
@@ -170,7 +171,7 @@ async function pool(items, size, fn) {
 export async function playlistTracks(p, onProgress = () => {}) {
   const key = `pl:${p.id}`;
   const cached = await idb.get(key);
-  if (cached && cached.snapshot === p.snapshot) return cached.tracks;
+  if (cached && cached.snapshot === p.snapshot && cached.v === TRACKS_VERSION) return cached.tracks;
   const path = (offset) => `/playlists/${p.id}/items?limit=50&offset=${offset}&additional_types=track`;
   const first = await api(path(0));
   const pages = [first];
@@ -193,11 +194,12 @@ export async function playlistTracks(p, onProgress = () => {}) {
         name: t.name || "", artists: (t.artists || []).map((a) => a.name).filter(Boolean),
         album: album.name || "", albumArtists: (album.artists || []).map((a) => a.name).filter(Boolean),
         albumType: album.album_type || "album", playlist: p.id,
+        addedAt: entry.added_at ? Date.parse(entry.added_at) || 0 : 0, // when you added it to this playlist
       });
     }
   }
   try {
-    await idb.set(key, { snapshot: p.snapshot, tracks, at: Date.now() });
+    await idb.set(key, { v: TRACKS_VERSION, snapshot: p.snapshot, tracks, at: Date.now() });
   } catch (err) {
     console.warn("Couldn't cache playlist", err);
   }

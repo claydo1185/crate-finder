@@ -368,6 +368,18 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .chip.on { background: var(--ink); color: var(--bg); }
 .chip.on small { color: inherit; opacity: 0.7; }
 
+.sortbar { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.sortbar select {
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: 36px;
+}
+.sortbar .chip { margin-left: auto; }
 .results { margin: 8px 0 20px; }
 .results h2 { display: flex; align-items: baseline; gap: 8px; font-size: 1.05rem; }
 .count { color: var(--muted); font-weight: 500; font-size: 0.9rem; }

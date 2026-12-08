@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   normalize, cleanTitle, titleKey, artistParts, similarity, buildIndex, matchListing,
-  matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain,
+  matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain, sortBy, listingSortValue, SORTS,
 } from "../js/match.js";
 
 const T = (name, artists, album, extra = {}) => ({
@@ -124,4 +124,30 @@ test("shop linking helpers", () => {
   assert.equal(parseDiscogsShop("https://www.discogs.com/sell/list?seller=Fade-records"), "Fade-records");
   assert.equal(parseDiscogsShop("snickarsrecords"), "snickarsrecords");
   assert.equal(parseDiscogsShop("not a link at all"), null);
+});
+
+test("index remembers when songs were last added", () => {
+  const idx = buildIndex([
+    { ...T("Glutes", ["Patrice Bäumel"], "Glutes", { type: "single" }), addedAt: 100 },
+    { ...T("Glutes - Edit", ["Patrice Bäumel"], "Glutes", { type: "single", playlist: "Run" }), addedAt: 300 },
+    { ...T("Other", ["Patrice Bäumel"], "Other"), addedAt: 200 },
+  ]);
+  assert.equal(idx.artists.get("patrice baumel").addedAt, 300);
+  assert.equal(idx.records.find((r) => r.title === "Glutes").addedAt, 300);
+  assert.equal(idx.records.find((r) => r.title === "Other").addedAt, 200);
+});
+
+test("sorting: directions, unknowns last, human string order", () => {
+  const ls = [
+    { id: 1, artist: "The Beatles", title: "Side 10", year: 1969, price: { value: 30 } },
+    { id: 2, artist: "Abba", title: "side 2", year: 0, price: { value: 5 } },
+    { id: 3, artist: "Chic (2)", title: "C'est Chic", year: 1978, price: null },
+  ];
+  const ids = (by, desc = SORTS[by].desc) => sortBy(ls, (l) => listingSortValue(l, by), { desc }).map((l) => l.id);
+  assert.deepEqual(ids("price"), [2, 1, 3]); // cheapest first, no price last
+  assert.deepEqual(ids("price", true), [1, 2, 3]); // dearest first, no price still last
+  assert.deepEqual(ids("year"), [3, 1, 2]); // newest first, unknown year last
+  assert.deepEqual(ids("artist"), [2, 1, 3]); // Abba, (The) Beatles, Chic
+  assert.deepEqual(ids("title"), [3, 2, 1]); // C'est Chic, side 2, Side 10
+  assert.deepEqual(sortBy([{ t: 5 }, { t: 9 }, { t: 0 }], (x) => x.t || null, { desc: true }).map((x) => x.t), [9, 5, 0]);
 });

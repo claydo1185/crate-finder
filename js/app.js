@@ -2,7 +2,9 @@
 import * as sp from "./spotify.js";
 import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
-import { buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain } from "./match.js";
+import {
+  buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
+} from "./match.js";
 import { prefs, idb } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -686,6 +688,27 @@ function inFilter(playlists, filter) {
   return filter === "all" || playlists.has(filter);
 }
 
+/** Current sort: {by, desc}. */
+function currentSort() {
+  const saved = prefs.get("sort", null);
+  const by = SORTS[saved?.by] ? saved.by : "recent";
+  return { by, desc: SORTS[by].desc !== !!saved?.reverse };
+}
+
+function directionLabel(by, desc) {
+  if (by === "price") return desc ? "Highest first" : "Lowest first";
+  if (by === "artist" || by === "title") return desc ? "Z–A" : "A–Z";
+  return desc ? "Newest first" : "Oldest first";
+}
+
+/** "3 Jan" this year, "3 Jan 2024" before. */
+function shortDate(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
 /** Copies of the same release in one row: [[cheapest, ...others], ...], keeping the given order. */
 function groupCopies(listings, keyOf = (l) => l) {
   const groups = new Map();
@@ -748,27 +771,44 @@ function renderResults(r) {
     return s ? `${u} · ${num(s.num_for_sale)} for sale` : u;
   }).join(" + ");
 
+  // Sorting. Copies of one release are always cheapest first; the chosen sort orders the rows.
+  const { by, desc } = currentSort();
   r.copies = new Map();
+  r.releases = new Map();
   const remember = (copies) => {
     const sorted = [...copies].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
     r.copies.set(`${sorted[0].seller}:${sorted[0].id}`, sorted);
     return sorted;
   };
-  const recordGroups = groupCopies(records, (m) => m.listing);
-  const recordCards = recordGroups.map((group) => {
-    const m = group[0];
-    const copies = remember(group.map((x) => x.listing));
+  const rowBy = by === "recent" ? "price" : by; // within one artist, "recently added" means nothing
+  const sortRows = (rows) => sortBy(rows, (copies) => listingSortValue(copies[0], rowBy), { desc: by === "recent" ? false : desc });
+
+  const recordGroups = groupCopies(records, (m) => m.listing).map((group) => ({ m: group[0], copies: remember(group.map((x) => x.listing)) }));
+  const recordValue = (g) => (by === "recent" ? g.m.record.addedAt || null : listingSortValue(g.copies[0], by));
+  const sortedRecords = [ // sure matches first, then other versions of songs you play
+    ...sortBy(recordGroups.filter((g) => g.m.sure), recordValue, { desc }),
+    ...sortBy(recordGroups.filter((g) => !g.m.sure), recordValue, { desc }),
+  ];
+  const recordCards = sortedRecords.map(({ m, copies }) => {
     const pl = [...m.record.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
-    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${m.sure ? "♫ You play " : "Another version of "}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies);
+    // Sorted by "recently added": lead with the date so it's never cut off.
+    const lead = by === "recent" && m.record.addedAt
+      ? `${m.sure ? "♫ Added" : "Other version · added"} ${shortDate(m.record.addedAt)}: `
+      : m.sure ? "♫ You play " : "Another version of ";
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies);
   });
 
-  const artistGroups = artists.map((g) => {
+  const groupRows = artists.map((g) => ({ g, rows: sortRows(groupCopies(g.listings).map(remember)) }));
+  const groupValue = ({ g, rows }) => (by === "recent" ? g.artist.addedAt || null
+    : by === "artist" ? normalize(g.artist.name) : listingSortValue(rows[0][0], by));
+  const artistGroups = sortBy(groupRows, groupValue, { desc }).map(({ g, rows }) => {
+    r.releases.set(g.key, rows);
     const pl = [...g.artist.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
-    const releases = groupCopies(g.listings).map(remember);
-    const shown = releases.slice(0, 4);
-    const more = releases.length - shown.length;
+    const added = by === "recent" && g.artist.addedAt ? ` · last added ${shortDate(g.artist.addedAt)}` : "";
+    const shown = rows.slice(0, 4);
+    const more = rows.length - shown.length;
     return html`<div class="group">
-      <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}</span></div>
+      <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}${added}</span></div>
       ${shown.map((copies) => listingRow(copies[0], "", copies))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
@@ -789,8 +829,14 @@ function renderResults(r) {
       ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)} <small>${n}</small></button>`)}
     </div>` : ""}
 
+    ${!nothingYet ? html`<div class="sortbar">
+      <label for="sort-by" class="muted small">Sort by</label>
+      <select id="sort-by" data-sort>${Object.entries(SORTS).map(([k, o]) => html`<option value="${k}" ${k === by ? html`selected` : ""}>${o.label}</option>`)}</select>
+      <button type="button" class="chip" data-act="reverse" aria-label="Reverse order: now ${directionLabel(by, desc)}">⇅ ${directionLabel(by, desc)}</button>
+    </div>` : ""}
+
     ${records.length ? html`<section class="results">
-      <h2>On your playlists <span class="count">${recordGroups.length}</span></h2>
+      <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
       ${recordCards}
     </section>` : ""}
 
@@ -823,16 +869,11 @@ function renderResults(r) {
 }
 
 function expandGroup(r, key) {
-  const g = r.acc.artists.get(key);
+  const rows = r.releases?.get(key);
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
-  if (!g || !btn) return;
-  const sorted = [...g.listings].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
-  const releases = groupCopies(sorted);
+  if (!rows || !btn) return;
   const div = document.createElement("div");
-  render(div, html`${releases.slice(4).map((copies) => {
-    r.copies.set(`${copies[0].seller}:${copies[0].id}`, copies);
-    return listingRow(copies[0], "", copies);
-  })}`);
+  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies))}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -856,6 +897,12 @@ $("#view-results").addEventListener("click", (e) => {
     showListing(r.listings.get(item.dataset.listing), r, r.copies?.get(item.dataset.listing) || []);
     return;
   }
+  if (e.target.closest("[data-act=reverse]")) {
+    const saved = prefs.get("sort", {}) || {};
+    prefs.set("sort", { by: currentSort().by, reverse: !saved.reverse });
+    renderResults(r);
+    return;
+  }
   if (e.target.closest("[data-act=reload]")) {
     Promise.all(r.users.map((u) => dg.forgetInventory(u))).then(() => {
       const key = r.shop.key;
@@ -863,6 +910,12 @@ $("#view-results").addEventListener("click", (e) => {
       openResults(key);
     });
   }
+});
+
+$("#view-results").addEventListener("change", (e) => {
+  if (!e.target.matches("[data-sort]") || !run) return;
+  prefs.set("sort", { by: e.target.value, reverse: false });
+  renderResults(run);
 });
 
 /** Big, clear card you can show to the shop staff. */

@@ -98,9 +98,10 @@ export function buildIndex(tracks) {
     for (const name of t.artists || []) {
       const key = normalize(name);
       if (!key || NON_ARTISTS.has(key)) continue;
-      const a = artists.get(key) || { name, songs: 0, playlists: new Set() };
+      const a = artists.get(key) || { name, songs: 0, playlists: new Set(), addedAt: 0 };
       a.songs += 1;
       a.playlists.add(t.playlist);
+      a.addedAt = Math.max(a.addedAt, t.addedAt || 0);
       artists.set(key, a);
     }
     const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
@@ -110,7 +111,7 @@ export function buildIndex(tracks) {
       rec = {
         key: rkey, title: t.album || "", artists: albumArtists, type: t.albumType || "album",
         titleKeys: new Map([[titleKey(t.album), cleanTitle(t.album)]]), looseKeys: new Map(), artistKeys: new Set(albumArtists.map(normalize)),
-        tracks: [], playlists: new Set(),
+        tracks: [], playlists: new Set(), addedAt: 0,
       };
       recordsByKey.set(rkey, rec);
     }
@@ -124,6 +125,7 @@ export function buildIndex(tracks) {
     }
     for (const n of t.artists || []) rec.artistKeys.add(normalize(n));
     rec.playlists.add(t.playlist);
+    rec.addedAt = Math.max(rec.addedAt, t.addedAt || 0); // the last time you added one of its songs
   }
   const recordsByWord = new Map();
   for (const rec of recordsByKey.values()) {
@@ -228,6 +230,44 @@ export function summarize(result) {
     || (b.listings.length - a.listings.length) || a.artist.name.localeCompare(b.artist.name));
   for (const g of artists) g.listings.sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
   return { records, artists };
+}
+
+// ---------------------------------------------------------------------------
+// Sorting results
+
+/** The ways to sort, with their natural direction (newest, cheapest and A–Z first). */
+export const SORTS = {
+  recent: { label: "Recently added", desc: true },
+  price: { label: "Cost", desc: false },
+  year: { label: "Year released", desc: true },
+  artist: { label: "Artist", desc: false },
+  title: { label: "Title", desc: false },
+};
+
+/** What a listing sorts on. "recent" isn't about the listing, so it falls back to price. */
+export function listingSortValue(l, by) {
+  if (by === "year") return l.year > 0 ? l.year : null;
+  if (by === "artist") return normalize(cleanDiscogsArtist(l.artist)) || null;
+  if (by === "title") return normalize(l.title) || null;
+  return l.price?.value ?? null;
+}
+
+/**
+ * Sort a copy of `items` by valueOf(item). Unknown values (no year, no price) always go last;
+ * ties keep their original order. Strings compare like a person would ("Side 2" before "Side 10").
+ */
+export function sortBy(items, valueOf, { desc = false } = {}) {
+  const missing = (v) => v == null || v === "" || (typeof v === "number" && Number.isNaN(v));
+  return items
+    .map((item, i) => ({ item, v: valueOf(item), i }))
+    .sort((a, b) => {
+      const am = missing(a.v), bm = missing(b.v);
+      if (am || bm) return am === bm ? a.i - b.i : am ? 1 : -1;
+      let c = typeof a.v === "string" ? a.v.localeCompare(b.v, undefined, { numeric: true, sensitivity: "base" }) : a.v - b.v;
+      if (desc) c = -c;
+      return c || a.i - b.i;
+    })
+    .map((x) => x.item);
 }
 
 // ---------------------------------------------------------------------------
