@@ -2,9 +2,10 @@
 import { idb, prefs } from "./store.js";
 
 export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
-const SCOPES = "playlist-read-private playlist-read-collaborative";
+// Reading your playlists, and playing a record's song on your Spotify app when you tap its cover.
+const SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state";
 const API = "https://api.spotify.com/v1";
-const TRACKS_VERSION = 2; // bump when saved playlist tracks gain fields (2: addedAt)
+const TRACKS_VERSION = 3; // bump when saved playlist tracks gain fields (2: addedAt, 3: id, albumId)
 
 export function redirectUri() {
   return location.origin + location.pathname.replace(/index\.html$/, "");
@@ -45,7 +46,13 @@ function saveToken(body) {
     access: body.access_token,
     refresh: body.refresh_token || old.refresh || "", // Spotify may or may not send a new one
     expiresAt: Date.now() + (body.expires_in || 3600) * 1000 - 60_000,
+    scope: body.scope ?? old.scope ?? "",
   });
+}
+
+/** Whether you've let Crate Finder play songs on your Spotify app (sign-ins before this feature didn't). */
+export function canPlay() {
+  return (prefs.get("spotifyToken")?.scope || "").split(" ").includes("user-modify-playback-state");
 }
 
 async function tokenRequest(form) {
@@ -105,10 +112,12 @@ async function accessToken(forceRefresh = false) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function api(pathOrUrl) {
+export async function api(pathOrUrl, { method = "GET", body } = {}) {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
   for (let attempt = 0; ; attempt += 1) {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${await accessToken(attempt > 0)}` } });
+    const headers = { Authorization: `Bearer ${await accessToken(attempt > 0)}` };
+    if (body) headers["Content-Type"] = "application/json";
+    const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (res.status === 401 && attempt === 0) continue;
     if (res.status === 429 && attempt < 4) {
       await sleep((Number(res.headers.get("Retry-After")) || 3) * 1000);
@@ -122,10 +131,44 @@ export async function api(pathOrUrl) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error?.message || `Spotify error ${res.status}`);
       err.status = res.status;
+      err.reason = body.error?.reason || "";
       throw err;
     }
-    return res.json();
+    if (res.status === 204 || res.status === 202) return null;
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
   }
+}
+
+/**
+ * Play on your Spotify app (needs Premium): {uris: [track uris]} or {contextUri: album uri}.
+ * Returns false when there's no Spotify app open to play on.
+ */
+export async function play({ uris, contextUri }) {
+  const body = contextUri ? { context_uri: contextUri } : { uris };
+  try {
+    await api("/me/player/play", { method: "PUT", body });
+    return true;
+  } catch (err) {
+    if (err.status !== 404) throw err; // 404: no Spotify app is playing right now
+  }
+  const { devices = [] } = (await api("/me/player/devices")) || {};
+  const device = devices.find((d) => !d.is_restricted);
+  if (!device) return false;
+  await api(`/me/player/play?device_id=${encodeURIComponent(device.id)}`, { method: "PUT", body });
+  return true;
+}
+
+export async function pause() {
+  await api("/me/player/pause", { method: "PUT" });
+}
+
+/** The record on Spotify, by its title and artist: {uri, name} or null. */
+export async function findAlbum(title, artist) {
+  const q = `album:${title.replace(/[":]/g, " ")} artist:${artist.replace(/[":]/g, " ")}`;
+  const body = await api(`/search?type=album&limit=1&q=${encodeURIComponent(q)}`);
+  const album = body?.albums?.items?.[0];
+  return album ? { uri: album.uri, name: album.name } : null;
 }
 
 export async function me() {
@@ -196,6 +239,7 @@ export async function playlistTracks(p, onProgress = () => {}) {
       if (!t || entry.is_local || t.is_local || (t.type && t.type !== "track")) continue;
       const album = t.album || {};
       tracks.push({
+        id: t.id || "", albumId: album.id || "",
         name: t.name || "", artists: (t.artists || []).map((a) => a.name).filter(Boolean),
         album: album.name || "", albumArtists: (album.artists || []).map((a) => a.name).filter(Boolean),
         albumType: album.album_type || "album", playlist: p.id,

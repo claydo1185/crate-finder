@@ -32,6 +32,10 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
      the same record are one row, cheapest first.
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
+   - **Tap a cover to hear it.** With Spotify Premium, the song from your playlist (or the album, for
+     artist matches) plays on your Spotify app without leaving Crate Finder; tap the cover again to
+     pause. Without Premium, or until you reconnect Spotify in Settings once, a tap opens the song
+     in Spotify instead. The card has a **Play on Spotify** button too.
    - **Is this a good price?** Once the stock is in, the app looks up the cheapest copy of each
      record on your playlists for sale anywhere on Discogs, and tags it **good price** (none cheaper),
      **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition (prices by
@@ -48,7 +52,7 @@ only fetches what's been listed since your last visit.
 
 ## First-time setup (about 2 minutes)
 
-1. **Connect Spotify.** The app only reads your playlists. Spotify lets apps read the songs in playlists
+1. **Connect Spotify.** The app reads your playlists, and plays a song on your Spotify app when you tap a cover. Spotify lets apps read the songs in playlists
    you made or collaborate on, but not ones you only follow (it answers "Forbidden"). To include a
    playlist you follow, save a copy as your own: on your phone, open it in Spotify, tap **⋯** →
    **Add to other playlist** → **New playlist**. Settings lists the playlists you follow, with these
@@ -68,6 +72,9 @@ only fetches what's been listed since your last visit.
 - **Spotify Development Mode.** The Spotify app ("Vinyl Sync") is in Development Mode, so only the
   Spotify accounts added under *User Management* in the
   [Spotify dashboard](https://developer.spotify.com/dashboard) can sign in (up to 5).
+- **Playing songs** needs Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
+  first if the app says so (iPhones put Spotify to sleep in the background). Spotify no longer gives
+  new apps 30-second previews, so there's no way to play songs inside Crate Finder itself.
 - Discogs stock can be in the shop's storage or already sold in person. The staff card has the
   catalogue number to ask about.
 

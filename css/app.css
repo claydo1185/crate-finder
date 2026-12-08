@@ -394,18 +394,60 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .count { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
 .item {
   display: grid;
-  grid-template-columns: 56px 1fr auto;
+  grid-template-columns: 56px 1fr;
   gap: 12px;
   align-items: center;
   width: 100%;
-  text-align: left;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px 8px 8px;
   margin-bottom: 8px;
 }
-.item img, .item .ph { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; background: var(--chip); }
+.item .main {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+/* The cover plays the song */
+.item .cover {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--chip);
+}
+.item img, .item .ph { display: block; width: 56px; height: 56px; object-fit: cover; background: var(--chip); }
+.item .cover .pi {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+}
+.item .cover.playing { box-shadow: inset 0 0 0 2px var(--ok); }
+.item .cover.playing .pi { background: var(--ok); }
+.dialog .play-btn { margin-bottom: 8px; }
 .item .info { min-width: 0; display: flex; flex-direction: column; }
 .item .t { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .a, .item .m { font-size: 0.85rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -98,10 +98,11 @@ export function buildIndex(tracks) {
     for (const name of t.artists || []) {
       const key = normalize(name);
       if (!key || NON_ARTISTS.has(key)) continue;
-      const a = artists.get(key) || { name, songs: 0, playlists: new Set(), addedAt: 0 };
+      const a = artists.get(key) || { name, songs: 0, playlists: new Set(), addedAt: 0, lastTrack: null };
       a.songs += 1;
       a.playlists.add(t.playlist);
       a.addedAt = Math.max(a.addedAt, t.addedAt || 0);
+      if (t.id && (!a.lastTrack || (t.addedAt || 0) > a.lastTrack.addedAt)) a.lastTrack = { id: t.id, name: t.name, addedAt: t.addedAt || 0 };
       artists.set(key, a);
     }
     const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
@@ -111,11 +112,12 @@ export function buildIndex(tracks) {
       rec = {
         key: rkey, title: t.album || "", artists: albumArtists, type: t.albumType || "album",
         titleKeys: new Map([[titleKey(t.album), cleanTitle(t.album)]]), looseKeys: new Map(), artistKeys: new Set(albumArtists.map(normalize)),
-        tracks: [], playlists: new Set(), addedAt: 0,
+        tracks: [], trackList: [], playlists: new Set(), addedAt: 0,
       };
       recordsByKey.set(rkey, rec);
     }
     rec.tracks.push(t.name);
+    if (t.id) rec.trackList.push({ id: t.id, name: t.name, addedAt: t.addedAt || 0 }); // to play it
     // Singles and EPs are often named after a track. Keys map to the name to show ("You play ...").
     const tk = titleKey(t.name);
     if (!rec.titleKeys.has(tk)) rec.titleKeys.set(tk, cleanTitle(t.name));

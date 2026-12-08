@@ -4,7 +4,7 @@ import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
-  FORMATS, formatKind, inFormat,
+  FORMATS, formatKind, inFormat, cleanTitle,
 } from "./match.js";
 import { priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES } from "./price.js";
 import { prefs, idb } from "./store.js";
@@ -49,9 +49,11 @@ document.addEventListener("scroll", (e) => {
 }, { capture: true, passive: true });
 
 let toastTimer;
-function toast(message, ms = 3500) {
+/** link: {href, label} adds a link after the message. */
+function toast(message, ms = 3500, link = null) {
   const el = $("#toast");
-  el.textContent = message;
+  if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener">${link.label}</a>`);
+  else el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -216,8 +218,10 @@ async function renderAccounts(el, setup) {
       <h2><span class="step ${spotifyOk ? "ok" : ""}">1</span> Spotify</h2>
       ${spotifyOk
         ? html`<p>Connected${who ? html` as <b>${who}</b>` : ""}.</p>
+          ${!setup && !sp.canPlay() ? html`<p class="muted small">To play a record's song by tapping its cover without leaving
+            Crate Finder (Spotify Premium), <button class="link" data-act="sp-in" type="button">reconnect Spotify</button>.</p>` : ""}
           ${setup ? "" : html`<button class="link" data-act="sp-out" type="button">Disconnect Spotify</button>`}`
-        : html`<p>So the app can read your playlists. Nothing is changed in your Spotify.</p>
+        : html`<p>So the app can read your playlists, and play a record's song on your Spotify app when you tap its cover. Nothing is changed in your Spotify.</p>
           <button class="primary" data-act="sp-in" type="button">Connect Spotify</button>`}
     </section>
 
@@ -752,6 +756,65 @@ async function checkPrices(r) {
   scheduleRender(r);
 }
 
+/**
+ * Tap a cover: play that record's song on your Spotify app, without leaving Crate Finder (needs
+ * Premium, and permission from a Spotify sign-in since this feature). Otherwise open it in Spotify.
+ * Tap the same cover again to pause.
+ */
+async function playListing(r, key) {
+  const target = r.playTargets?.get(key);
+  if (!target) return;
+  if (r.playing === key) {
+    r.playing = "";
+    renderResults(r, true);
+    sp.pause().catch(() => {});
+    return;
+  }
+  const link = {
+    href: target.id ? `https://open.spotify.com/track/${encodeURIComponent(target.id)}`
+      : `https://open.spotify.com/search/${encodeURIComponent(`${target.artist} ${target.title}`)}`,
+    label: "Open in Spotify",
+  };
+  // Phones only let a tap open another app straight away, before the app waits for anything.
+  if (!sp.canPlay() || prefs.get("spotifyNoPremium")) {
+    window.open(link.href, "_blank", "noopener");
+    if (!sp.canPlay() && !prefs.get("playTipShown")) {
+      prefs.set("playTipShown", true);
+      toast("To play songs without leaving Crate Finder, reconnect Spotify in Settings.", 6000);
+    }
+    return;
+  }
+  try {
+    let what = target.id ? { uris: [`spotify:track:${target.id}`] } : null;
+    let label = target.name || target.title;
+    if (!what) {
+      const album = await sp.findAlbum(target.title, target.artist).catch(() => null);
+      if (album) [what, label] = [{ contextUri: album.uri }, album.name];
+      else if (target.fallback?.id) [what, label] = [{ uris: [`spotify:track:${target.fallback.id}`] }, target.fallback.name];
+    }
+    if (!what) {
+      toast("Couldn't find this record on Spotify.", 6000, { ...link, label: "Search Spotify" });
+      return;
+    }
+    if (await sp.play(what)) {
+      r.playing = key;
+      renderResults(r, true);
+      toast(`Playing “${label}”`);
+    } else {
+      toast("Open Spotify on this phone first, then tap the cover again.", 6000, link);
+    }
+  } catch (err) {
+    if (err.reason === "PREMIUM_REQUIRED") {
+      prefs.set("spotifyNoPremium", true);
+      toast("Playing from Crate Finder needs Spotify Premium.", 6000, link);
+    } else if (err.needsLogin) {
+      handleError(err);
+    } else {
+      toast(err.status === 403 ? "Reconnect Spotify in Settings to play from here." : err.message || "Couldn't play that.", 6000, link);
+    }
+  }
+}
+
 const DEAL_TAG = { good: "good price", fair: "fair price", high: "pricey" };
 
 /** The small price tag on a row, once its price has been checked. */
@@ -852,18 +915,36 @@ function groupCopies(listings, keyOf = (l) => l) {
   return [...groups.values()];
 }
 
-function listingRow(l, extra = "", copies = [], deal = "") {
+function listingRow(l, extra = "", copies = [], deal = "", playing = false) {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
-  return html`<button class="item" type="button" data-listing="${l.seller}:${l.id}">
-    ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
-    <span class="info">
-      <span class="t">${l.title}</span>
-      <span class="a">${l.artist}</span>
-      <span class="m">${meta}</span>
-      ${extra}
-    </span>
-    <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small>${deal}</span>
-  </button>`;
+  const key = `${l.seller}:${l.id}`;
+  return html`<div class="item">
+    <button class="cover ${playing ? "playing" : ""}" type="button" data-play="${key}"
+      aria-label="${playing ? "Pause" : "Play"} ${l.title} on Spotify">
+      ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
+      <span class="pi" aria-hidden="true">${playing ? "❚❚" : "▶"}</span>
+    </button>
+    <button class="main" type="button" data-listing="${key}">
+      <span class="info">
+        <span class="t">${l.title}</span>
+        <span class="a">${l.artist}</span>
+        <span class="m">${meta}</span>
+        ${extra}
+      </span>
+      <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small>${deal}</span>
+    </button>
+  </div>`;
+}
+
+/**
+ * What to play for a record on your playlists: the song of yours it matched (a single named after
+ * it), or the one from it you added most recently.
+ */
+function songFor(m) {
+  const list = (m.record.trackList || []).filter((t) => t.id);
+  const want = normalize(m.matched || "");
+  return list.find((t) => normalize(cleanTitle(t.name)) === want)
+    || list.sort((a, b) => b.addedAt - a.addedAt)[0] || null;
 }
 
 /** Draw the results. force: you just changed something, so redraw now even if you're touching the screen. */
@@ -938,6 +1019,8 @@ function renderResults(r, force = false) {
   const { by, desc } = currentSort();
   r.copies = new Map();
   r.releases = new Map();
+  r.playTargets = new Map(); // row -> {id, name} (your song) or {title, artist, fallback} (find it on Spotify)
+  const playing = (l) => r.playing === `${l.seller}:${l.id}`;
   const remember = (copies) => {
     const sorted = [...copies].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
     r.copies.set(`${sorted[0].seller}:${sorted[0].id}`, sorted);
@@ -958,7 +1041,11 @@ function renderResults(r, force = false) {
     const lead = by === "recent" && m.record.addedAt
       ? `${m.sure ? "♫ Added" : "Other version · added"} ${shortDate(m.record.addedAt)}: `
       : m.sure ? "♫ You play " : "Another version of ";
-    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]));
+    const song = songFor(m);
+    r.playTargets.set(`${copies[0].seller}:${copies[0].id}`, song
+      ? { id: song.id, name: song.name }
+      : { title: copies[0].title, artist: copies[0].artist, fallback: null });
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]), playing(copies[0]));
   });
 
   const groupRows = artists.map((g) => ({ g, rows: sortRows(groupCopies(g.listings).map(remember)) }));
@@ -966,13 +1053,14 @@ function renderResults(r, force = false) {
     : by === "artist" ? normalize(g.artist.name) : listingSortValue(rows[0][0], by));
   const artistGroups = sortBy(groupRows, groupValue, { desc }).map(({ g, rows }) => {
     r.releases.set(g.key, rows);
+    for (const [l] of rows) r.playTargets.set(`${l.seller}:${l.id}`, { title: l.title, artist: l.artist, fallback: g.artist.lastTrack });
     const pl = [...g.artist.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
     const added = by === "recent" && g.artist.addedAt ? ` · last added ${shortDate(g.artist.addedAt)}` : "";
     const shown = rows.slice(0, 4);
     const more = rows.length - shown.length;
     return html`<div class="group">
       <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}${added}</span></div>
-      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}
+      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), playing(copies[0])))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
   });
@@ -1121,7 +1209,7 @@ function expandGroup(r, key) {
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
   if (!rows || !btn) return;
   const div = document.createElement("div");
-  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}`);
+  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), r.playing === `${copies[0].seller}:${copies[0].id}`))}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -1138,6 +1226,11 @@ $("#view-results").addEventListener("click", (e) => {
   if (more) {
     (r.expanded ||= new Set()).add(more.dataset.more);
     expandGroup(r, more.dataset.more);
+    return;
+  }
+  const cover = e.target.closest("[data-play]");
+  if (cover) {
+    playListing(r, cover.dataset.play);
     return;
   }
   const item = e.target.closest("[data-listing]");
@@ -1199,6 +1292,7 @@ function showListing(l, r, copies = []) {
     </dl>
     ${notes}
     ${others}
+    ${r.playTargets?.has(`${l.seller}:${l.id}`) ? html`<button type="button" class="wide play-btn" data-play="${l.seller}:${l.id}">▶ Play on Spotify</button>` : ""}
     <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
   </div>`);
   modal.hidden = false;
@@ -1216,6 +1310,8 @@ function showListing(l, r, copies = []) {
 }
 
 $("#modal").addEventListener("click", (e) => {
+  const play = e.target.closest("[data-play]");
+  if (play && run) playListing(run, play.dataset.play);
   if (e.target.id === "modal" || e.target.closest("[data-act=close]")) $("#modal").hidden = true;
 });
 document.addEventListener("keydown", (e) => {
@@ -1506,7 +1602,10 @@ async function devConfig() {
 
 async function start() {
   try {
-    if (await sp.handleRedirect()) toast("Spotify connected.");
+    if (await sp.handleRedirect()) {
+      prefs.del("spotifyNoPremium");
+      toast("Spotify connected.");
+    }
   } catch (err) {
     handleError(err);
   }
