@@ -22,7 +22,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      means a different mix or edition of something you play.
    - **Artists you play**: other records by artists on your playlists.
    - Use the playlist chips to show only one playlist's matches. A chip's number is how many records
-     from that playlist the shop has; playlists with only artist matches have no number.
+     from that playlist the shop has; playlists with only artist matches have no number. You can
+     slide and tap them while the shop's stock is still loading: once you've touched them they stay
+     in place, and new matches wait until your finger is off the screen.
    - **Format**: vinyl (or just LP, 12", 10" or 7"), CD, cassette, or other formats (78s, DVDs and
      so on). Your choice is remembered for every shop.
    - **Sort by** recently added (when you added the song on Spotify), cost, year released (the year

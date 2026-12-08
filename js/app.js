@@ -634,7 +634,7 @@ function stopResults() {
 async function openResults(key) {
   await shops.load();
   if (run?.shop.key === key && !run.ctrl.signal.aborted) {
-    renderResults(run); // still loading in the background, or finished
+    renderResults(run, true); // still loading in the background, or finished
     return;
   }
   stopResults();
@@ -706,7 +706,7 @@ let lastRender = 0;
 function scheduleRender(r, now = false) {
   if (r !== run) return;
   if (now) {
-    renderResults(r);
+    renderResults(r, true);
     return;
   }
   if (renderQueued) return;
@@ -790,7 +790,8 @@ function listingRow(l, extra = "", copies = []) {
   </button>`;
 }
 
-function renderResults(r) {
+/** Draw the results. force: you just changed something, so redraw now even if you're touching the screen. */
+function renderResults(r, force = false) {
   const el = $("#view-results");
   if (el.hidden) return; // shown again when you come back
   const t = stockTotals(r);
@@ -900,31 +901,16 @@ function renderResults(r) {
   const nothingYet = !records.length && !artists.length;
   const anyMatches = everything.records.length > 0 || everything.artists.length > 0;
   const hiddenByFormat = nothingYet && anyMatches; // there are matches, just not in this format
-  const top = html`
+  const head = html`
     <header class="results-head">
       <a class="back" href="#/map" aria-label="Back to map">‹</a>
       <div class="titles"><h1>${r.shop.name}</h1><p class="muted small">${sellerInfo}</p></div>
       <button class="icon" data-act="reload" type="button" aria-label="Reload all stock" title="Reload all stock" ${t.done ? "" : html`disabled`}>↻</button>
-    </header>
+    </header>`;
+  const statusBar = html`
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
     <p class="status muted small">${r.stage || status}</p>`;
   const body = html`
-    ${chips.length > 1 ? html`<div class="chips" role="tablist">
-      <button type="button" class="chip ${r.filter === "all" ? "on" : ""}" data-filter="all">All playlists${allRecords ? html` <small>${allRecords}</small>` : ""}</button>
-      ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)}${n ? html` <small>${n}</small>` : ""}</button>`)}
-    </div>` : ""}
-
-    ${anyMatches ? html`<div class="sortbar">
-      <label for="format" class="muted small">Format</label>
-      <select id="format" data-format class="${format === "all" ? "" : "on"}">${formatOptions.map(([k, label]) => html`<option value="${k}" ${k === format ? html`selected` : ""}>${label}</option>`)}</select>
-    </div>` : ""}
-
-    ${!nothingYet ? html`<div class="sortbar">
-      <label for="sort-by" class="muted small">Sort by</label>
-      <select id="sort-by" data-sort>${Object.entries(SORTS).map(([k, o]) => html`<option value="${k}" ${k === by ? html`selected` : ""}>${o.label}</option>`)}</select>
-      <button type="button" class="chip" data-act="reverse" aria-label="Reverse order: now ${directionLabel(by, desc)}">⇅ ${directionLabel(by, desc)}</button>
-    </div>` : ""}
-
     ${records.length ? html`<section class="results">
       <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
       ${recordCards}
@@ -944,21 +930,111 @@ function renderResults(r) {
 
     ${t.total > t.visible ? html`<p class="note muted small">Discogs only shows apps a shop's newest ${num(t.visible)} listings (this shop has ${num(t.total)}), so ask staff about older stock too.</p>` : ""}
   `;
-  // Redraw the list only when it changed, so covers don't flicker while stock is loading.
-  if (!$("#res-top", el) || r.drawnFor !== el.dataset.run) {
-    render(el, html`<div id="res-top"></div><div id="res-body"></div>`);
+  if (!$("#res-body", el) || r.drawnFor !== el.dataset.run) {
+    render(el, html`<div id="res-head"></div><div id="res-status"></div>
+      <div class="chips" role="tablist" hidden></div>
+      <div class="sortbar" data-row="format" hidden>
+        <label for="format" class="muted small">Format</label>
+        <select id="format" data-format></select>
+      </div>
+      <div class="sortbar" data-row="sort" hidden>
+        <label for="sort-by" class="muted small">Sort by</label>
+        <select id="sort-by" data-sort>${Object.entries(SORTS).map(([k, o]) => html`<option value="${k}">${o.label}</option>`)}</select>
+        <button type="button" class="chip" data-act="reverse"></button>
+      </div>
+      <div id="res-body"></div>`);
     el.dataset.run = r.drawnFor = String(r.started);
-    r.bodySig = "";
+    r.headSig = r.bodySig = "";
   }
-  render($("#res-top", el), top);
+  const headSig = fmt(head);
+  if (headSig !== r.headSig) {
+    $("#res-head", el).innerHTML = r.headSig = headSig;
+  }
+  render($("#res-status", el), statusBar);
+
+  // Chips and menus are updated in place, never rebuilt, so you can slide the chips and tap them
+  // while the shop's stock is still loading.
+  const chipItems = chips.length > 1 ? [["all", "All playlists", allRecords], ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
+  const chipRow = $(".chips", el);
+  chipRow.hidden = !chipItems.length;
+  patchChildren(chipRow, chipItems, ([id]) => id, ([id]) => makeChip(id),
+    (b, [id, label, n]) => {
+      const inner = fmt(html`${label}${n ? html` <small>${n}</small>` : ""}`);
+      if (b.dataset.html !== inner) { b.innerHTML = inner; b.dataset.html = inner; }
+      b.classList.toggle("on", r.filter === id);
+      b.setAttribute("aria-selected", r.filter === id);
+    });
+
+  $("[data-row=format]", el).hidden = !anyMatches;
+  const formatMenu = $("#format", el);
+  patchChildren(formatMenu, formatOptions, ([k]) => k, ([k, label]) => new Option(label, k), () => {});
+  if (formatMenu.value !== format) formatMenu.value = format;
+  formatMenu.classList.toggle("on", format !== "all");
+
+  $("[data-row=sort]", el).hidden = nothingYet;
+  const sortMenu = $("#sort-by", el);
+  if (sortMenu.value !== by) sortMenu.value = by;
+  const reverse = $("[data-act=reverse]", el);
+  reverse.textContent = `⇅ ${directionLabel(by, desc)}`;
+  reverse.setAttribute("aria-label", `Reverse order: now ${directionLabel(by, desc)}`);
+
+  // The list is redrawn only when it changed, so covers don't flicker while stock is loading. While
+  // your finger is on the screen (or it's still scrolling), new matches wait until you let go, so
+  // nothing moves under your finger and taps aren't lost.
   const sig = fmt(body);
   if (sig !== r.bodySig) {
+    if (!force && (r.touching || Date.now() - (r.scrolledAt || 0) < 700)) {
+      r.retry ||= setTimeout(() => { r.retry = 0; scheduleRender(r); }, 750);
+      return;
+    }
     $("#res-body", el).innerHTML = sig;
     r.bodySig = sig;
     if (r.expanded) {
       for (const key of r.expanded) expandGroup(r, key);
     }
   }
+}
+
+function makeChip(id) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip";
+  b.setAttribute("role", "tab");
+  b.dataset.filter = id;
+  return b;
+}
+
+/** Chip order. Most records first, until you touch the chip row; then the chips stay where they
+ * are, and playlists with new matches join at the end. */
+function chipOrder(r, chips) {
+  if (!r.chipsHeld) {
+    r.chipOrder = chips.map(([id]) => id);
+    return chips;
+  }
+  const counts = new Map(chips);
+  r.chipOrder ||= [];
+  for (const [id] of chips) if (!r.chipOrder.includes(id)) r.chipOrder.push(id);
+  return r.chipOrder.filter((id) => counts.has(id)).map((id) => [id, counts.get(id)]);
+}
+
+/** Make box's children match items, in order, reusing the elements already there. */
+function patchChildren(box, items, keyOf, create, update) {
+  const old = new Map([...box.children].map((c) => [c.dataset.key, c]));
+  let prev = null;
+  for (const item of items) {
+    const key = keyOf(item);
+    let c = old.get(key);
+    old.delete(key);
+    if (!c) {
+      c = create(item);
+      c.dataset.key = key;
+    }
+    update(c, item);
+    const at = prev ? prev.nextElementSibling : box.firstElementChild;
+    if (c !== at) box.insertBefore(c, at);
+    prev = c;
+  }
+  for (const c of old.values()) c.remove();
 }
 
 function expandGroup(r, key) {
@@ -976,7 +1052,7 @@ $("#view-results").addEventListener("click", (e) => {
   const chip = e.target.closest("[data-filter]");
   if (chip) {
     r.filter = chip.dataset.filter;
-    renderResults(r);
+    renderResults(r, true);
     return;
   }
   const more = e.target.closest("[data-more]");
@@ -993,12 +1069,12 @@ $("#view-results").addEventListener("click", (e) => {
   if (e.target.closest("[data-act=reverse]")) {
     const saved = prefs.get("sort", {}) || {};
     prefs.set("sort", { by: currentSort().by, reverse: !saved.reverse });
-    renderResults(r);
+    renderResults(r, true);
     return;
   }
   if (e.target.closest("[data-act=all-formats]")) {
     prefs.set("format", "all");
-    renderResults(r);
+    renderResults(r, true);
     return;
   }
   if (e.target.closest("[data-act=reload]")) {
@@ -1010,12 +1086,31 @@ $("#view-results").addEventListener("click", (e) => {
   }
 });
 
+// Know when your finger is on the results or they're scrolling (see renderResults).
+$("#view-results").addEventListener("pointerdown", (e) => {
+  if (!run) return;
+  run.touching = true;
+  if (e.target.closest(".chips")) run.chipsHeld = true;
+}, { passive: true });
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(type, () => {
+    if (!run?.touching) return;
+    run.touching = false;
+    scheduleRender(run);
+  }, { passive: true });
+}
+$("#view-results").addEventListener("scroll", (e) => {
+  if (!run) return;
+  run.scrolledAt = Date.now();
+  if (e.target.matches?.(".chips")) run.chipsHeld = true;
+}, { capture: true, passive: true });
+
 $("#view-results").addEventListener("change", (e) => {
   if (!run) return;
   if (e.target.matches("[data-sort]")) prefs.set("sort", { by: e.target.value, reverse: false });
   else if (e.target.matches("[data-format]")) prefs.set("format", e.target.value);
   else return;
-  renderResults(run);
+  renderResults(run, true);
 });
 
 /** Big, clear card you can show to the shop staff. */
