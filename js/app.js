@@ -4,6 +4,7 @@ import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
+  FORMATS, formatKind, inFormat,
 } from "./match.js";
 import { prefs, idb } from "./store.js";
 
@@ -695,6 +696,12 @@ function currentSort() {
   return { by, desc: SORTS[by].desc !== !!saved?.reverse };
 }
 
+/** Format filter ("all", "vinyl", "lp", "12", "cd", …), remembered across shops. */
+function currentFormat() {
+  const saved = prefs.get("format", "all");
+  return FORMATS.some(([k]) => k === saved) ? saved : "all";
+}
+
 function directionLabel(by, desc) {
   if (by === "price") return desc ? "Highest first" : "Lowest first";
   if (by === "artist" || by === "title") return desc ? "Z–A" : "A–Z";
@@ -739,17 +746,45 @@ function renderResults(r) {
   const el = $("#view-results");
   if (el.hidden) return; // shown again when you come back
   const t = stockTotals(r);
-  const res = r.idx ? summarize(r.acc) : { records: [], artists: [] };
+  const everything = r.idx ? summarize(r.acc) : { records: [], artists: [] };
   const names = r.idx?.names || new Map();
+
+  // Format filter first: everything below (chips, counts, lists) only sees records in that format.
+  const format = currentFormat();
+  const fits = (l) => inFormat(l.format, format);
+  const res = {
+    records: everything.records.filter((m) => fits(m.listing)),
+    artists: everything.artists.map((g) => ({ ...g, listings: g.listings.filter(fits) })).filter((g) => g.listings.length),
+  };
+  // The menu offers the formats this shop's matches come in (vinyl sizes only when there's a choice).
+  const present = new Set();
+  for (const l of [...everything.records.map((m) => m.listing), ...everything.artists.flatMap((g) => g.listings)]) {
+    const { kind, size } = formatKind(l.format);
+    present.add(kind);
+    if (size) present.add(size);
+  }
+  const sizes = ["lp", "12", "10", "7"].filter((k) => present.has(k));
+  const formatOptions = FORMATS.filter(([k]) => k === "all" || k === format
+    || (sizes.includes(k) ? sizes.length > 1 : present.has(k)));
+  const formatLabel = FORMATS.find(([k]) => k === format)[1];
+
+  // Playlist chips. The number is how many records from that playlist the shop has: the same count
+  // "On your playlists" shows when you tap it (copies counted once). Playlists with only artist
+  // matches get a chip without a number, at the end.
+  const counts = new Map();
+  for (const group of groupCopies(res.records, (m) => m.listing)) {
+    for (const p of new Set(group.flatMap((m) => [...m.record.playlists]))) counts.set(p, (counts.get(p) || 0) + 1);
+  }
+  const chipIds = new Set(counts.keys());
+  for (const g of res.artists) for (const p of g.artist.playlists) chipIds.add(p);
+  const chips = [...chipIds].filter((id) => names.has(id)).map((id) => [id, counts.get(id) || 0])
+    .sort((a, b) => b[1] - a[1] || names.get(a[0]).localeCompare(names.get(b[0])));
+  const allRecords = groupCopies(res.records, (m) => m.listing).length;
+  if (r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
+
   const records = res.records.filter((m) => inFilter(m.record.playlists, r.filter));
   const artists = res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
   const artistListings = artists.reduce((n, g) => n + g.listings.length, 0);
-
-  // Playlist chips, with how many matches each has.
-  const counts = new Map();
-  for (const m of res.records) for (const p of m.record.playlists) counts.set(p, (counts.get(p) || 0) + 1);
-  for (const g of res.artists) for (const p of g.artist.playlists) counts.set(p, (counts.get(p) || 0) + g.listings.length);
-  const chips = [...counts.entries()].filter(([id]) => names.has(id)).sort((a, b) => b[1] - a[1]);
 
   const pct = t.visible ? Math.min(100, Math.round((t.loaded / t.visible) * 100)) : 0;
   const pagesLeft = Math.ceil(Math.max(0, t.visible - t.loaded) / dg.PER_PAGE);
@@ -815,6 +850,8 @@ function renderResults(r) {
   });
 
   const nothingYet = !records.length && !artists.length;
+  const anyMatches = everything.records.length > 0 || everything.artists.length > 0;
+  const hiddenByFormat = nothingYet && anyMatches; // there are matches, just not in this format
   const top = html`
     <header class="results-head">
       <a class="back" href="#/map" aria-label="Back to map">‹</a>
@@ -825,8 +862,13 @@ function renderResults(r) {
     <p class="status muted small">${r.stage || status}</p>`;
   const body = html`
     ${chips.length > 1 ? html`<div class="chips" role="tablist">
-      <button type="button" class="chip ${r.filter === "all" ? "on" : ""}" data-filter="all">All playlists</button>
-      ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)} <small>${n}</small></button>`)}
+      <button type="button" class="chip ${r.filter === "all" ? "on" : ""}" data-filter="all">All playlists${allRecords ? html` <small>${allRecords}</small>` : ""}</button>
+      ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)}${n ? html` <small>${n}</small>` : ""}</button>`)}
+    </div>` : ""}
+
+    ${anyMatches ? html`<div class="sortbar">
+      <label for="format" class="muted small">Format</label>
+      <select id="format" data-format class="${format === "all" ? "" : "on"}">${formatOptions.map(([k, label]) => html`<option value="${k}" ${k === format ? html`selected` : ""}>${label}</option>`)}</select>
     </div>` : ""}
 
     ${!nothingYet ? html`<div class="sortbar">
@@ -845,7 +887,10 @@ function renderResults(r) {
       ${artistGroups}
     </section>` : ""}
 
-    ${nothingYet ? html`<p class="empty">${t.done && !r.stage
+    ${hiddenByFormat ? html`<p class="empty">No matches in ${formatLabel}${t.done ? "" : " yet"}.<br>
+      <button type="button" class="link" data-act="all-formats">Show all formats</button></p>` : ""}
+
+    ${nothingYet && !hiddenByFormat ? html`<p class="empty">${t.done && !r.stage
       ? html`Nothing from your playlists in this shop's stock right now.<br><a href="#/settings">Add more playlists</a> or try another shop.`
       : html`<span class="spinner"></span> Looking through the shop's records…`}</p>` : ""}
 
@@ -903,6 +948,11 @@ $("#view-results").addEventListener("click", (e) => {
     renderResults(r);
     return;
   }
+  if (e.target.closest("[data-act=all-formats]")) {
+    prefs.set("format", "all");
+    renderResults(r);
+    return;
+  }
   if (e.target.closest("[data-act=reload]")) {
     Promise.all(r.users.map((u) => dg.forgetInventory(u))).then(() => {
       const key = r.shop.key;
@@ -913,8 +963,10 @@ $("#view-results").addEventListener("click", (e) => {
 });
 
 $("#view-results").addEventListener("change", (e) => {
-  if (!e.target.matches("[data-sort]") || !run) return;
-  prefs.set("sort", { by: e.target.value, reverse: false });
+  if (!run) return;
+  if (e.target.matches("[data-sort]")) prefs.set("sort", { by: e.target.value, reverse: false });
+  else if (e.target.matches("[data-format]")) prefs.set("format", e.target.value);
+  else return;
   renderResults(run);
 });
 

@@ -271,6 +271,56 @@ export function sortBy(items, valueOf, { desc = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Formats
+
+/** Format filter choices, in menu order. Vinyl sizes are a narrower choice inside Vinyl. */
+export const FORMATS = [
+  ["all", "All formats"],
+  ["vinyl", "Vinyl"],
+  ["lp", "Vinyl · LP"],
+  ["12", 'Vinyl · 12"'],
+  ["10", 'Vinyl · 10"'],
+  ["7", 'Vinyl · 7"'],
+  ["cd", "CD"],
+  ["cassette", "Cassette"],
+  ["other", "Other formats"],
+];
+
+const VINYL = new Set(["lp", "vinyl", "flexi", "lathe", "acetate"]);
+const CD = new Set(["cd", "cdr", "sacd"]);
+const CASSETTE = new Set(["cass", "cassette"]);
+const OTHER_MEDIA = new Set(["shellac", "dvd", "dvdr", "blu-ray", "blu-ray-r", "vhs", "laserdisc", "minidisc", "md",
+  "8-trk", "dat", "dcc", "reel", "file", "cdv", "hybrid", "dualdisc", "betamax", "microcass", "usb", "floppy", "cyl"]);
+
+/**
+ * What kind of record a Discogs listing format is: {kind: vinyl|cd|cassette|other, size: lp|12|10|7|null}.
+ * Discogs writes formats like 'LP, Album', '2x12", Promo', '7", Single', 'CD, Album', 'Cass' or
+ * 'Box + 3xLP'. The first medium named wins (a CD single's '3"' comes after "CD").
+ */
+export function formatKind(format) {
+  const tokens = String(format || "").toLowerCase().split(/[,+]/).map((t) => t.trim().replace(/^\d+\s*x\s*/, ""));
+  const sizeOf = (t) => (t === "lp" ? "lp" : /^(12|10|7)"$/.test(t) ? t.slice(0, -1) : null);
+  for (const t of tokens) {
+    if (VINYL.has(t) || /^\d+(\.\d+)?"$/.test(t)) {
+      const size = tokens.map(sizeOf).find(Boolean) || null;
+      return { kind: "vinyl", size: tokens.includes("lp") ? "lp" : size };
+    }
+    if (CD.has(t)) return { kind: "cd", size: null };
+    if (CASSETTE.has(t)) return { kind: "cassette", size: null };
+    if (OTHER_MEDIA.has(t)) return { kind: "other", size: null };
+  }
+  return { kind: "other", size: null };
+}
+
+/** Does a format string fit a FORMATS choice? */
+export function inFormat(format, choice) {
+  if (!choice || choice === "all") return true;
+  const { kind, size } = formatKind(format);
+  if (["lp", "12", "10", "7"].includes(choice)) return kind === "vinyl" && size === choice;
+  return kind === choice;
+}
+
+// ---------------------------------------------------------------------------
 // Linking map shops to Discogs accounts
 
 export function siteDomain(url) {

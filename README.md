@@ -19,7 +19,10 @@ It's a web app that runs in your phone's browser. Add it to your home screen: in
    - **On your playlists**: the record, or a single or EP of a song you play. "Another version of"
      means a different mix or edition of something you play.
    - **Artists you play**: other records by artists on your playlists.
-   - Use the playlist chips to show only one playlist's matches.
+   - Use the playlist chips to show only one playlist's matches. A chip's number is how many records
+     from that playlist the shop has; playlists with only artist matches have no number.
+   - **Format**: vinyl (or just LP, 12", 10" or 7"), CD, cassette, or other formats (78s, DVDs and
+     so on). Your choice is remembered for every shop.
    - **Sort by** recently added (when you added the song on Spotify), cost, year released (the year
      of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
      the same record are one row, cheapest first.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalize, cleanTitle, titleKey, artistParts, similarity, buildIndex, matchListing,
   matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain, sortBy, listingSortValue, SORTS,
+  FORMATS, formatKind, inFormat,
 } from "../js/match.js";
 
 const T = (name, artists, album, extra = {}) => ({
@@ -150,4 +151,31 @@ test("sorting: directions, unknowns last, human string order", () => {
   assert.deepEqual(ids("artist"), [2, 1, 3]); // Abba, (The) Beatles, Chic
   assert.deepEqual(ids("title"), [3, 2, 1]); // C'est Chic, side 2, Side 10
   assert.deepEqual(sortBy([{ t: 5 }, { t: 9 }, { t: 0 }], (x) => x.t || null, { desc: true }).map((x) => x.t), [9, 5, 0]);
+});
+
+test("formats: Discogs format strings sorted into vinyl sizes, CD, cassette and other", () => {
+  const kind = (f) => { const k = formatKind(f); return k.size ? `${k.kind}:${k.size}` : k.kind; };
+  assert.equal(kind("LP, Album"), "vinyl:lp");
+  assert.equal(kind("2xLP, Comp"), "vinyl:lp");
+  assert.equal(kind("Box + 3xLP"), "vinyl:lp");
+  assert.equal(kind('12", Promo'), "vinyl:12");
+  assert.equal(kind('2x12", Promo'), "vinyl:12");
+  assert.equal(kind('7", Single'), "vinyl:7");
+  assert.equal(kind('10"'), "vinyl:10");
+  assert.equal(kind('Flexi, 7"'), "vinyl:7");
+  assert.equal(kind("CD, Album"), "cd");
+  assert.equal(kind('CD, Single, 3"'), "cd"); // the 3" is the disc, not a record
+  assert.equal(kind("CDr"), "cd");
+  assert.equal(kind("Cass, Album"), "cassette");
+  assert.equal(kind('Shellac, 10"'), "other"); // 78s
+  assert.equal(kind('Laserdisc, 12"'), "other");
+  assert.equal(kind("DVD"), "other");
+  assert.equal(kind(""), "other");
+
+  assert.ok(inFormat('7", Single', "vinyl"));
+  assert.ok(inFormat('7", Single', "7"));
+  assert.ok(!inFormat('7", Single', "lp"));
+  assert.ok(!inFormat("CD, Album", "vinyl"));
+  assert.ok(inFormat("CD, Album", "all"));
+  assert.deepEqual(FORMATS.map(([k]) => k), ["all", "vinyl", "lp", "12", "10", "7", "cd", "cassette", "other"]);
 });
