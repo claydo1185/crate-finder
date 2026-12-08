@@ -1,0 +1,210 @@
+// Spotify sign-in (PKCE, no secret needed) and reading your playlists.
+import { idb, prefs } from "./store.js";
+
+export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
+const SCOPES = "playlist-read-private playlist-read-collaborative";
+const API = "https://api.spotify.com/v1";
+
+export function redirectUri() {
+  return location.origin + location.pathname.replace(/index\.html$/, "");
+}
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function isSignedIn() {
+  const t = prefs.get("spotifyToken");
+  return !!(t && (t.refresh || t.expiresAt > Date.now()));
+}
+
+export function signOut() {
+  prefs.del("spotifyToken");
+  prefs.del("spotifyMe");
+}
+
+export async function login() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  prefs.set("spotifyPkce", { verifier, state, back: location.hash });
+  const url = new URL("https://accounts.spotify.com/authorize");
+  url.search = new URLSearchParams({
+    client_id: CLIENT_ID, response_type: "code", redirect_uri: redirectUri(),
+    code_challenge_method: "S256", code_challenge: challenge, state, scope: SCOPES,
+  }).toString();
+  location.assign(url.toString());
+}
+
+function saveToken(body) {
+  const old = prefs.get("spotifyToken") || {};
+  prefs.set("spotifyToken", {
+    access: body.access_token,
+    refresh: body.refresh_token || old.refresh || "", // Spotify may or may not send a new one
+    expiresAt: Date.now() + (body.expires_in || 3600) * 1000 - 60_000,
+  });
+}
+
+async function tokenRequest(form) {
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error_description || body.error || `Spotify sign-in failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+/** Finish sign-in when Spotify sends us back with ?code=. Returns true if it did. */
+export async function handleRedirect() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("code") && !q.has("error")) return false;
+  const saved = prefs.get("spotifyPkce");
+  prefs.del("spotifyPkce");
+  history.replaceState(null, "", redirectUri() + (saved?.back || ""));
+  if (q.get("error")) {
+    throw new Error(q.get("error") === "access_denied" ? "Spotify sign-in was cancelled." : `Spotify said: ${q.get("error")}`);
+  }
+  if (!saved || saved.state !== q.get("state")) throw new Error("That Spotify sign-in didn't match. Please try again.");
+  saveToken(await tokenRequest({
+    grant_type: "authorization_code", code: q.get("code"), redirect_uri: redirectUri(),
+    client_id: CLIENT_ID, code_verifier: saved.verifier,
+  }));
+  return true;
+}
+
+let refreshing = null;
+async function accessToken(forceRefresh = false) {
+  const t = prefs.get("spotifyToken");
+  if (!t) throw Object.assign(new Error("Connect Spotify first."), { needsLogin: true });
+  if (!forceRefresh && t.expiresAt > Date.now()) return t.access;
+  if (!t.refresh) throw Object.assign(new Error("Your Spotify sign-in has expired."), { needsLogin: true });
+  refreshing ||= tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh, client_id: CLIENT_ID })
+    .then(saveToken)
+    .catch((err) => {
+      if (err.status === 400) signOut(); // refresh token revoked or rotated away
+      throw Object.assign(err, { needsLogin: true });
+    })
+    .finally(() => { refreshing = null; });
+  await refreshing;
+  return prefs.get("spotifyToken").access;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function api(pathOrUrl) {
+  const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${await accessToken(attempt > 0)}` } });
+    if (res.status === 401 && attempt === 0) continue;
+    if (res.status === 429 && attempt < 4) {
+      await sleep((Number(res.headers.get("Retry-After")) || 3) * 1000);
+      continue;
+    }
+    if (res.status >= 500 && attempt < 2) {
+      await sleep(1500);
+      continue;
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const err = new Error(body.error?.message || `Spotify error ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  }
+}
+
+export async function me() {
+  const cached = prefs.get("spotifyMe");
+  if (cached) return cached;
+  const m = await api("/me");
+  const keep = { id: m.id, name: m.display_name || m.id };
+  prefs.set("spotifyMe", keep);
+  return keep;
+}
+
+function trackTotal(p) {
+  for (const k of ["items", "tracks"]) if (p[k] && typeof p[k].total === "number") return p[k].total;
+  return 0;
+}
+
+/** Your playlists. Spotify only lets apps read the songs in ones you own or collaborate on. */
+export async function playlists() {
+  const who = await me();
+  const out = [];
+  let next = "/me/playlists?limit=50";
+  while (next) {
+    const body = await api(next);
+    out.push(...(body.items || []).filter(Boolean));
+    next = body.next;
+  }
+  const list = out.map((p) => ({
+    id: p.id, name: p.name || "Untitled", total: trackTotal(p), snapshot: p.snapshot_id,
+    readable: p.owner?.id === who.id || !!p.collaborative,
+    image: (p.images || []).slice(-1)[0]?.url || "",
+  }));
+  prefs.set("playlists", { at: Date.now(), list });
+  return list;
+}
+
+export function cachedPlaylists() {
+  return prefs.get("playlists")?.list || null;
+}
+
+async function pool(items, size, fn) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.min(size, queue.length) }, async () => {
+    while (queue.length) await fn(queue.shift());
+  }));
+}
+
+/** A playlist's songs as {name, artists, album, albumArtists, albumType, playlist: id}; cached until it changes. */
+export async function playlistTracks(p, onProgress = () => {}) {
+  const key = `pl:${p.id}`;
+  const cached = await idb.get(key);
+  if (cached && cached.snapshot === p.snapshot) return cached.tracks;
+  const path = (offset) => `/playlists/${p.id}/items?limit=50&offset=${offset}&additional_types=track`;
+  const first = await api(path(0));
+  const pages = [first];
+  const offsets = [];
+  for (let o = 50; o < (first.total || 0); o += 50) offsets.push(o);
+  let done = 1;
+  onProgress(done, offsets.length + 1);
+  await pool(offsets, 4, async (o) => {
+    pages.push(await api(path(o)));
+    done += 1;
+    onProgress(done, offsets.length + 1);
+  });
+  const tracks = [];
+  for (const page of pages) {
+    for (const entry of page.items || []) {
+      const t = entry?.item || entry?.track;
+      if (!t || entry.is_local || t.is_local || (t.type && t.type !== "track")) continue;
+      const album = t.album || {};
+      tracks.push({
+        name: t.name || "", artists: (t.artists || []).map((a) => a.name).filter(Boolean),
+        album: album.name || "", albumArtists: (album.artists || []).map((a) => a.name).filter(Boolean),
+        albumType: album.album_type || "album", playlist: p.id,
+      });
+    }
+  }
+  try {
+    await idb.set(key, { snapshot: p.snapshot, tracks, at: Date.now() });
+  } catch (err) {
+    console.warn("Couldn't cache playlist", err);
+  }
+  return tracks;
+}
+
+/** For local testing only: use a token the developer put in dev-config.json. */
+export function useDevToken(access, expiresAt) {
+  prefs.set("spotifyToken", { access, refresh: "", expiresAt });
+}

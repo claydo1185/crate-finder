@@ -1,0 +1,929 @@
+// Crate Finder: pick a record shop on the map, see which of its records are on your Spotify playlists.
+import * as sp from "./spotify.js";
+import * as dg from "./discogs.js";
+import * as shops from "./shops.js";
+import { buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain } from "./match.js";
+import { prefs, idb } from "./store.js";
+
+// ---------------------------------------------------------------------------
+// Tiny helpers
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+class Html {
+  constructor(s) { this.s = s; }
+  toString() { return this.s; }
+}
+const fmt = (v) => (v instanceof Html ? v.s : Array.isArray(v) ? v.map(fmt).join("") : v == null || v === false ? ""
+  : String(v).replace(/[&<>"']/g, (c) => ESC[c]));
+/** Tagged template that escapes everything except nested html`` results. */
+const html = (strings, ...vals) => new Html(strings.reduce((out, s, i) => out + s + (i < vals.length ? fmt(vals[i]) : ""), ""));
+const render = (el, h) => { el.innerHTML = fmt(h); };
+const safeUrl = (u) => (/^https:\/\//i.test(u || "") ? u : "");
+const num = (n) => (n ?? 0).toLocaleString();
+const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+let toastTimer;
+function toast(message, ms = 3500) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+function ago(ts) {
+  if (!ts) return "";
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+function price(p) {
+  if (!p || p.value == null) return "";
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency", currency: p.currency, maximumFractionDigits: p.value % 1 ? 2 : 0,
+    }).format(p.value);
+  } catch {
+    return `${p.value} ${p.currency}`;
+  }
+}
+
+/** "Very Good Plus (VG+)" -> "VG+" */
+function grade(c) {
+  const m = /\(([^)]+)\)/.exec(c || "");
+  return m ? m[1] : c || "";
+}
+
+// ---------------------------------------------------------------------------
+// Playlists -> index
+
+let indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+
+function selectedPlaylists(list) {
+  const readable = list.filter((p) => p.readable && p.total > 0);
+  const chosen = prefs.get("selected", null);
+  return chosen ? readable.filter((p) => chosen.includes(p.id)) : readable;
+}
+
+async function freshPlaylists() {
+  const saved = prefs.get("playlists");
+  if (saved && Date.now() - saved.at < 10 * 60e3) return saved.list;
+  try {
+    return await sp.playlists();
+  } catch (err) {
+    if (saved && !err.needsLogin) return saved.list; // offline: use what we had
+    throw err;
+  }
+}
+
+async function getIndex(onProgress = () => {}) {
+  const sel = selectedPlaylists(await freshPlaylists());
+  const key = sel.map((p) => `${p.id}:${p.snapshot}`).join(",");
+  if (indexCache.key === key && indexCache.index) return indexCache;
+  const tracks = [];
+  let done = 0;
+  onProgress(0, sel.length);
+  const queue = [...sel];
+  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
+    while (queue.length) {
+      const p = queue.shift();
+      tracks.push(...(await sp.playlistTracks(p)));
+      onProgress(++done, sel.length);
+    }
+  }));
+  indexCache = { key, index: buildIndex(tracks), names: new Map(sel.map((p) => [p.id, p.name])), tracks: tracks.length };
+  return indexCache;
+}
+
+// ---------------------------------------------------------------------------
+// Router
+
+const views = ["map", "results", "shops", "settings", "setup"];
+let route = { name: "map", arg: "" };
+
+function ready() {
+  return sp.isSignedIn() && !!dg.getToken();
+}
+
+function parseRoute() {
+  const m = /^#\/([a-z]+)(?:\/(.*))?$/.exec(location.hash);
+  return m ? { name: m[1], arg: m[2] ? decodeURIComponent(m[2]) : "" } : { name: "map", arg: "" };
+}
+
+async function onRoute() {
+  route = parseRoute();
+  if (!views.includes(route.name)) route = { name: "map", arg: "" };
+  if (!ready() && !["settings", "setup"].includes(route.name)) route = { name: "setup", arg: "" };
+  for (const v of views) $(`#view-${v}`).hidden = v !== route.name;
+  $("#tabs").hidden = route.name === "setup";
+  for (const a of document.querySelectorAll("#tabs a")) {
+    a.classList.toggle("on", a.dataset.tab === route.name || (route.name === "results" && a.dataset.tab === "shops"));
+  }
+  if (route.name !== "map") closeSheet();
+  if (route.name === "map") showMap();
+  if (route.name === "results") openResults(route.arg);
+  if (route.name === "shops") renderShops();
+  if (route.name === "settings") renderAccounts($("#view-settings"), false);
+  if (route.name === "setup") renderAccounts($("#view-setup"), true);
+}
+
+const go = (hash) => {
+  if (location.hash === hash) onRoute();
+  else location.hash = hash;
+};
+
+// ---------------------------------------------------------------------------
+// Setup and settings
+
+let discogsUser = prefs.get("discogsUser", "");
+
+async function renderAccounts(el, setup) {
+  const spotifyOk = sp.isSignedIn();
+  const discogsOk = !!dg.getToken();
+  const who = spotifyOk ? prefs.get("spotifyMe")?.name : "";
+  const list = spotifyOk ? sp.cachedPlaylists() : null;
+  const chosen = prefs.get("selected", null);
+  const readable = (list || []).filter((p) => p.readable && p.total > 0);
+  const others = (list || []).filter((p) => !p.readable);
+
+  render(el, html`
+    <header class="page-head">
+      ${setup ? html`<div class="hero"><span class="logo big" aria-hidden="true"></span>
+        <h1>Crate Finder</h1><p>Walk into a record shop, tap it on the map, and see which of its records are on your Spotify playlists.</p></div>`
+        : html`<h1>Settings</h1>`}
+    </header>
+
+    <section class="card-block">
+      <h2><span class="step ${spotifyOk ? "ok" : ""}">1</span> Spotify</h2>
+      ${spotifyOk
+        ? html`<p>Connected${who ? html` as <b>${who}</b>` : ""}.</p>
+          ${setup ? "" : html`<button class="link" data-act="sp-out" type="button">Disconnect Spotify</button>`}`
+        : html`<p>So the app can read your playlists. Nothing is changed in your Spotify.</p>
+          <button class="primary" data-act="sp-in" type="button">Connect Spotify</button>`}
+    </section>
+
+    <section class="card-block">
+      <h2><span class="step ${discogsOk ? "ok" : ""}">2</span> Discogs</h2>
+      ${discogsOk
+        ? html`<p>Connected${discogsUser ? html` as <b>${discogsUser}</b>` : ""}.</p>
+          ${setup ? "" : html`<button class="link" data-act="dg-out" type="button">Remove Discogs token</button>`}`
+        : html`<p>Discogs asks each person for their own key to read shop stock. It takes a minute:</p>
+          <ol class="howto">
+            <li>Open <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Discogs → Settings → Developers</a> (sign in if asked).</li>
+            <li>Tap <b>Generate new token</b> and copy it.</li>
+            <li>Paste it here. It stays on this phone.</li>
+          </ol>
+          <form class="row" data-form="token">
+            <input name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your Discogs token" required>
+            <button class="primary" type="submit">Save</button>
+          </form>`}
+    </section>
+
+    <section class="card-block">
+      <h2><span class="step ${spotifyOk && readable.length ? "ok" : ""}">3</span> Playlists to look for</h2>
+      ${!spotifyOk ? html`<p class="muted">Connect Spotify first.</p>`
+        : !list ? html`<p class="muted">Loading your playlists…</p>`
+        : html`
+          ${readable.length ? html`<div class="pl-tools"><button class="link" data-act="pl-all" type="button">All</button> · <button class="link" data-act="pl-none" type="button">None</button></div>
+          <ul class="playlists">${readable.map((p) => html`
+            <li><label>
+              <input type="checkbox" data-pl="${p.id}" ${!chosen || chosen.includes(p.id) ? html`checked` : ""}>
+              ${p.image ? html`<img src="${safeUrl(p.image)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
+              <span class="pl-name">${p.name}</span><span class="muted">${num(p.total)}</span>
+            </label></li>`)}
+          </ul>` : html`<p>No playlists of your own yet.</p>`}
+          ${others.length ? html`<p class="muted small">${plural(others.length, "playlist")} you follow but don't own can't be read: Spotify only lets apps see the songs in playlists you made or collaborate on. Tip: in Spotify, add a followed playlist's songs to a playlist of your own.</p>` : ""}
+          <button class="link" data-act="pl-reload" type="button">Refresh list</button>`}
+    </section>
+
+    ${setup ? html`<button class="primary big wide" data-act="done" type="button" ${ready() ? "" : html`disabled`}>Find a record shop</button>`
+      : html`<section class="card-block">
+        <h2>Saved data</h2>
+        <p class="muted">Shop stock is saved for a week so the next visit is instant.</p>
+        <button class="link" data-act="clear" type="button">Clear saved shop stock and playlists</button>
+      </section>
+      <p class="muted small about">Crate Finder uses the Discogs and Spotify APIs and map data from OpenStreetMap. It isn't made by Discogs or Spotify. Your keys stay in this browser.</p>`}
+  `);
+
+  if (spotifyOk && !list) {
+    try {
+      await sp.playlists();
+      if (!el.hidden) renderAccounts(el, setup);
+    } catch (err) {
+      handleError(err);
+    }
+  }
+  if (spotifyOk && !prefs.get("spotifyMe")) sp.me().then(() => !el.hidden && renderAccounts(el, setup)).catch(() => {});
+}
+
+function onAccountsClick(e) {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act) return;
+  const el = e.currentTarget;
+  const setup = el.id === "view-setup";
+  const rerender = () => renderAccounts(el, setup);
+  if (act === "sp-in") sp.login();
+  if (act === "sp-out") { sp.signOut(); rerender(); }
+  if (act === "dg-out") { dg.setToken(""); prefs.del("discogsUser"); discogsUser = ""; rerender(); }
+  if (act === "pl-all") { prefs.del("selected"); rerender(); }
+  if (act === "pl-none") { prefs.set("selected", []); rerender(); }
+  if (act === "pl-reload") { prefs.del("playlists"); rerender(); }
+  if (act === "done") go("#/map");
+  if (act === "clear") {
+    idb.clear().then(() => {
+      indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+      toast("Cleared.");
+    });
+  }
+}
+
+function onAccountsChange(e) {
+  const id = e.target.dataset?.pl;
+  if (!id) return;
+  const list = (sp.cachedPlaylists() || []).filter((p) => p.readable && p.total > 0);
+  const chosen = new Set(prefs.get("selected", null) ?? list.map((p) => p.id));
+  if (e.target.checked) chosen.add(id);
+  else chosen.delete(id);
+  if (chosen.size === list.length) prefs.del("selected");
+  else prefs.set("selected", [...chosen]);
+}
+
+async function onAccountsSubmit(e) {
+  if (e.target.dataset.form !== "token") return;
+  e.preventDefault();
+  const el = e.currentTarget;
+  const input = e.target.elements.token;
+  const value = input.value.trim();
+  if (!value) return;
+  const button = e.target.querySelector("button");
+  button.disabled = true;
+  dg.setToken(value);
+  try {
+    const me = await dg.identity();
+    discogsUser = me.username;
+    prefs.set("discogsUser", discogsUser);
+    toast(`Discogs connected as ${me.username}.`);
+  } catch (err) {
+    dg.setToken("");
+    toast(err.status === 401 ? "Discogs didn't accept that token. Copy it again and paste the whole thing." : err.message);
+  }
+  renderAccounts(el, el.id === "view-setup");
+}
+
+for (const id of ["#view-setup", "#view-settings"]) {
+  $(id).addEventListener("click", onAccountsClick);
+  $(id).addEventListener("change", onAccountsChange);
+  $(id).addEventListener("submit", onAccountsSubmit);
+}
+
+// ---------------------------------------------------------------------------
+// Map
+
+let map = null;
+const markers = new Map();
+let here = prefs.get("lastPosition", null); // {lat, lon, at}
+let hereMarker = null;
+let areaCtrl = null;
+let sheetShop = null;
+
+function showMap() {
+  if (!window.L) {
+    setTimeout(showMap, 50); // Leaflet is still loading
+    return;
+  }
+  if (!map) initMap();
+  else map.invalidateSize();
+  drawShops();
+  checkHere();
+}
+
+function initMap() {
+  const saved = prefs.get("mapView");
+  map = L.map("map", { zoomControl: false, attributionControl: true })
+    .setView(saved?.center || [59.3165, 18.0745], saved?.zoom || 15);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+  }).addTo(map);
+  map.on("moveend", () => {
+    const c = map.getCenter();
+    prefs.set("mapView", { center: [c.lat, c.lng], zoom: map.getZoom() });
+    $("#map").classList.toggle("near", map.getZoom() >= 16);
+    searchHere();
+  });
+  map.on("click", () => closeSheet());
+  $("#map").classList.toggle("near", map.getZoom() >= 16);
+  shops.load().then(() => {
+    drawShops();
+    checkHere();
+    searchHere();
+  });
+  $("#locate").addEventListener("click", () => locate(true));
+  locate(!saved);
+}
+
+function shopIcon(shop) {
+  const linked = shops.isLinked(shop);
+  return L.divIcon({
+    className: "",
+    html: fmt(html`<div class="pin ${linked ? "linked" : ""}"><span class="dot"></span><span class="label">${shop.name}</span></div>`),
+    iconSize: [0, 0],
+  });
+}
+
+function drawShops() {
+  if (!map) return;
+  for (const shop of shops.list()) {
+    if (shop.lat == null) continue;
+    const linked = shops.isLinked(shop);
+    const old = markers.get(shop.key);
+    if (old && old.linked === linked) continue;
+    if (old) old.marker.remove();
+    const marker = L.marker([shop.lat, shop.lon], { icon: shopIcon(shop), zIndexOffset: linked ? 1000 : 0, keyboard: true, title: shop.name })
+      .on("click", (e) => {
+        L.DomEvent.stopPropagation(e);
+        openSheet(shop.key);
+      })
+      .addTo(map);
+    markers.set(shop.key, { marker, linked });
+  }
+}
+
+function mapStatus(text) {
+  const el = $("#map-status");
+  el.textContent = text || "";
+  el.hidden = !text;
+}
+
+async function searchHere() {
+  if (!map) return;
+  if (map.getZoom() < 12) {
+    mapStatus("Zoom in to find record shops");
+    return;
+  }
+  const b = map.getBounds();
+  areaCtrl?.abort();
+  areaCtrl = new AbortController();
+  const ctrl = areaCtrl;
+  const timer = setTimeout(() => mapStatus("Finding record shops…"), 400);
+  try {
+    const asked = await shops.searchArea(b.getSouth(), b.getWest(), b.getNorth(), b.getEast(), { signal: ctrl.signal });
+    if (asked) drawShops();
+    mapStatus("");
+  } catch (err) {
+    if (err.name !== "AbortError") mapStatus(err.message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function locate(recenter) {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    here = { lat: pos.coords.latitude, lon: pos.coords.longitude, at: Date.now() };
+    prefs.set("lastPosition", here);
+    if (map) {
+      const ll = [here.lat, here.lon];
+      if (!hereMarker) {
+        hereMarker = L.circleMarker(ll, { radius: 7, weight: 3, color: "#fff", fillColor: "#2f80ed", fillOpacity: 1 }).addTo(map);
+      } else hereMarker.setLatLng(ll);
+      if (recenter) map.setView(ll, Math.max(map.getZoom(), 15));
+    }
+    checkHere();
+  }, (err) => {
+    if (recenter && err.code === err.PERMISSION_DENIED) toast("Location is off, so move the map to your shop.");
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+}
+
+/** "At Snickars Records?" when you're standing next to a linked shop. */
+function checkHere() {
+  const el = $("#here-banner");
+  if (!here || Date.now() - here.at > 15 * 60e3) {
+    el.hidden = true;
+    return;
+  }
+  let best = null;
+  for (const shop of shops.list()) {
+    if (!shops.isLinked(shop) || shop.lat == null) continue;
+    const d = shops.distanceM(here, shop);
+    if (d < 120 && (!best || d < best.d)) best = { shop, d };
+  }
+  if (!best) {
+    el.hidden = true;
+    return;
+  }
+  render(el, html`<div><small>You're at</small><b>${best.shop.name}</b></div>
+    <a class="primary" href="#/results/${encodeURIComponent(best.shop.key)}">Check my playlists</a>`);
+  el.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Shop sheet (tap a shop on the map)
+
+let sheetCtrl = null;
+
+function closeSheet() {
+  sheetCtrl?.abort();
+  sheetShop = null;
+  $("#sheet").hidden = true;
+}
+
+async function openSheet(key) {
+  const shop = shops.get(key);
+  if (!shop) return;
+  sheetCtrl?.abort();
+  sheetCtrl = new AbortController();
+  sheetShop = shop;
+  $("#sheet").hidden = false;
+  renderSheet(shop, { state: shops.isLinked(shop) ? "linked" : "searching" });
+  if (shops.isLinked(shop)) {
+    loadSellerInfo(shop, sheetCtrl.signal);
+  } else {
+    findLink(shop, sheetCtrl.signal);
+  }
+}
+
+async function loadSellerInfo(shop, signal) {
+  const users = shops.linksFor(shop);
+  const info = [];
+  for (const u of users) {
+    try {
+      info.push(await dg.user(u, { signal }));
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      info.push({ username: u, error: err.message });
+    }
+  }
+  if (sheetShop === shop) renderSheet(shop, { state: "linked", info });
+}
+
+async function findLink(shop, signal) {
+  try {
+    const found = await shops.findDiscogs(shop, { signal });
+    if (sheetShop !== shop) return;
+    if (found.confirmed.length) {
+      shops.setLinks(shop, found.confirmed.map((u) => u.username));
+      drawShops();
+      renderSheet(shop, { state: "linked", info: found.confirmed });
+    } else if (found.candidates.length) {
+      renderSheet(shop, { state: "ask", candidates: found.candidates });
+    } else {
+      renderSheet(shop, { state: "none" });
+    }
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    if (sheetShop === shop) renderSheet(shop, { state: "none", error: err.message });
+  }
+}
+
+function sellerLine(u) {
+  if (u.error) return html`<li><b>${u.username}</b> <span class="muted">${u.error}</span></li>`;
+  const rating = u.seller_rating != null && u.seller_num_ratings ? html` · ${u.seller_rating}% positive` : "";
+  return html`<li><a href="https://www.discogs.com/seller/${encodeURIComponent(u.username)}/profile" target="_blank" rel="noopener"><b>${u.username}</b></a>
+    <span class="muted">${num(u.num_for_sale)} for sale${rating}${u.location ? html` · ${u.location}` : ""}</span></li>`;
+}
+
+function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
+  const dist = here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
+  const site = safeUrl(shop.website.startsWith("http") ? shop.website.replace(/^http:/, "https:") : shop.website ? `https://${shop.website}` : "");
+  const head = html`
+    <button class="close" data-act="close" type="button" aria-label="Close">×</button>
+    <h2>${shop.name}</h2>
+    <p class="muted">${[shop.address, dist && `${dist} away`].filter(Boolean).join(" · ")}
+      ${site ? html`${shop.address || dist ? " · " : ""}<a href="${site}" target="_blank" rel="noopener">${siteDomain(shop.website)}</a>` : ""}</p>`;
+  const linkForm = html`
+    <form class="row" data-form="link">
+      <input name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Their Discogs link or shop name" required>
+      <button type="submit">Link</button>
+    </form>
+    <p class="muted small">On discogs.com, open the shop's seller page and copy its address, e.g. discogs.com/seller/<i>name</i>.</p>`;
+  let body;
+  if (state === "linked") {
+    body = html`
+      <ul class="sellers">${info.length ? info.map(sellerLine) : shops.linksFor(shop).map((u) => html`<li><b>${u}</b></li>`)}</ul>
+      <a class="primary big wide" href="#/results/${encodeURIComponent(shop.key)}">Check my playlists</a>
+      <details class="change"><summary>Wrong Discogs shop?</summary>${linkForm}
+        <button class="link" data-act="unlink" type="button">Unlink this shop</button></details>`;
+  } else if (state === "searching") {
+    body = html`<p class="searching"><span class="spinner"></span> Looking for this shop on Discogs…</p>`;
+  } else if (state === "ask") {
+    body = html`<p><b>Is this their Discogs shop?</b></p>
+      <ul class="candidates">${candidates.map((u) => html`<li>
+        ${safeUrl(u.avatar_url) ? html`<img src="${safeUrl(u.avatar_url)}" alt="" loading="lazy">` : ""}
+        <div><a href="https://www.discogs.com/seller/${encodeURIComponent(u.username)}/profile" target="_blank" rel="noopener"><b>${u.username}</b></a>
+          <div class="muted small">${[u.location, `${num(u.num_for_sale)} for sale`, siteDomain(u.home_page)].filter(Boolean).join(" · ")}</div></div>
+        <div class="yn"><button class="primary" data-act="yes" data-user="${u.username}" type="button">Yes</button>
+          <button data-act="no" data-user="${u.username}" type="button">No</button></div></li>`)}</ul>
+      <details class="change"><summary>It's a different account</summary>${linkForm}</details>`;
+  } else {
+    body = html`<p>${error || "Couldn't find this shop on Discogs automatically."}</p>${linkForm}`;
+  }
+  render($("#sheet"), html`${head}${body}`);
+}
+
+$("#sheet").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn || !sheetShop) return;
+  const shop = sheetShop;
+  const act = btn.dataset.act;
+  if (act === "close") closeSheet();
+  if (act === "yes") {
+    shops.setLinks(shop, [...new Set([...shops.linksFor(shop), btn.dataset.user])]);
+    drawShops();
+    openSheet(shop.key);
+  }
+  if (act === "no") {
+    shops.reject(shop, btn.dataset.user);
+    btn.closest("li").remove();
+    if (!$("#sheet .candidates li")) renderSheet(shop, { state: "none" });
+  }
+  if (act === "unlink") {
+    for (const u of shops.linksFor(shop)) shops.reject(shop, u);
+    shops.setLinks(shop, []);
+    drawShops();
+    renderSheet(shop, { state: "none" });
+  }
+});
+
+$("#sheet").addEventListener("submit", async (e) => {
+  if (e.target.dataset.form !== "link" || !sheetShop) return;
+  e.preventDefault();
+  const shop = sheetShop;
+  const name = parseDiscogsShop(e.target.elements.link.value);
+  if (!name) {
+    toast("That doesn't look like a Discogs link or username.");
+    return;
+  }
+  try {
+    const u = await dg.user(name, { fresh: true });
+    if (!u.num_for_sale) toast(`${u.username} has nothing for sale on Discogs right now.`);
+    shops.setLinks(shop, [u.username]);
+    drawShops();
+    renderSheet(shop, { state: "linked", info: [u] });
+  } catch (err) {
+    toast(err.status === 404 ? `No Discogs user called ${name}.` : err.message);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Results: this shop's stock vs your playlists
+
+let run = null;
+
+function stopResults() {
+  run?.ctrl.abort();
+  run = null;
+}
+
+async function openResults(key) {
+  await shops.load();
+  if (run?.shop.key === key && !run.ctrl.signal.aborted) {
+    renderResults(run); // still loading in the background, or finished
+    return;
+  }
+  stopResults();
+  const shop = shops.get(key);
+  const el = $("#view-results");
+  if (!shop) {
+    render(el, html`<p class="empty">That shop isn't on this phone yet. <a href="#/map">Back to the map</a></p>`);
+    return;
+  }
+  const users = shops.linksFor(shop);
+  if (!users.length) {
+    go("#/map");
+    openSheet(shop.key);
+    return;
+  }
+  const r = {
+    shop, users, ctrl: new AbortController(), idx: null, pending: [],
+    acc: { records: [], artists: new Map(), seen: new Set() },
+    progress: new Map(), filter: "all", stage: "Reading your playlists…", error: "", listings: new Map(),
+    sellers: new Map(), started: Date.now(),
+  };
+  run = r;
+  scheduleRender(r, true);
+  const signal = r.ctrl.signal;
+
+  for (const u of users) dg.user(u, { signal }).then((info) => { r.sellers.set(u, info); scheduleRender(r); }).catch(() => {});
+
+  const addBatch = (batch) => {
+    for (const l of batch) r.listings.set(`${l.seller}:${l.id}`, l);
+    if (r.idx) matchInventory(batch, r.idx.index, r.acc);
+    else r.pending.push(...batch);
+    scheduleRender(r);
+  };
+  // Start downloading stock straight away; read playlists at the same time.
+  const stock = Promise.all(users.map((u) => dg.loadInventory(u, {
+    signal,
+    onBatch: addBatch,
+    onProgress: (p) => { r.progress.set(u, p); scheduleRender(r); },
+  })));
+  try {
+    r.idx = await getIndex((done, total) => {
+      r.stage = total ? `Reading your playlists… ${done} of ${total}` : "Reading your playlists…";
+      scheduleRender(r);
+    });
+    if (run !== r) return;
+    r.stage = "";
+    matchInventory(r.pending, r.idx.index, r.acc);
+    r.pending = [];
+    scheduleRender(r);
+    await stock;
+  } catch (err) {
+    if (err.name === "AbortError" || run !== r) return;
+    if (err.needsLogin) {
+      toast(err.message);
+      go("#/settings");
+      return;
+    }
+    r.error = err.status === 403
+      ? "Discogs won't show this shop's stock to apps (it may be on holiday or private)."
+      : err.message || "Something went wrong.";
+  }
+  r.done = true;
+  scheduleRender(r);
+}
+
+let renderQueued = false;
+let lastRender = 0;
+function scheduleRender(r, now = false) {
+  if (r !== run) return;
+  if (now) {
+    renderResults(r);
+    return;
+  }
+  if (renderQueued) return;
+  renderQueued = true;
+  const wait = Math.max(0, 300 - (Date.now() - lastRender));
+  setTimeout(() => {
+    renderQueued = false;
+    lastRender = Date.now();
+    if (r === run) renderResults(r);
+  }, wait);
+}
+
+function stockTotals(r) {
+  let loaded = 0, total = 0, visible = 0, done = true, cachedAt = Infinity;
+  for (const u of r.users) {
+    const p = r.progress.get(u);
+    if (!p) { done = false; continue; }
+    loaded += p.loaded;
+    total += p.total || 0;
+    visible += Math.min(p.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+    done = done && p.done;
+    if (p.cachedAt) cachedAt = Math.min(cachedAt, p.cachedAt);
+  }
+  return { loaded, total, visible, done, cachedAt: Number.isFinite(cachedAt) ? cachedAt : null };
+}
+
+function inFilter(playlists, filter) {
+  return filter === "all" || playlists.has(filter);
+}
+
+function listingRow(l, extra = "") {
+  const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
+  return html`<button class="item" type="button" data-listing="${l.seller}:${l.id}">
+    ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
+    <span class="info">
+      <span class="t">${l.title}</span>
+      <span class="a">${l.artist}</span>
+      <span class="m">${meta}</span>
+      ${extra}
+    </span>
+    <span class="p">${price(l.price)}<small>${grade(l.condition)}</small></span>
+  </button>`;
+}
+
+function renderResults(r) {
+  const el = $("#view-results");
+  if (el.hidden) return; // shown again when you come back
+  const t = stockTotals(r);
+  const res = r.idx ? summarize(r.acc) : { records: [], artists: [] };
+  const names = r.idx?.names || new Map();
+  const records = res.records.filter((m) => inFilter(m.record.playlists, r.filter));
+  const artists = res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
+  const artistListings = artists.reduce((n, g) => n + g.listings.length, 0);
+
+  // Playlist chips, with how many matches each has.
+  const counts = new Map();
+  for (const m of res.records) for (const p of m.record.playlists) counts.set(p, (counts.get(p) || 0) + 1);
+  for (const g of res.artists) for (const p of g.artist.playlists) counts.set(p, (counts.get(p) || 0) + g.listings.length);
+  const chips = [...counts.entries()].filter(([id]) => names.has(id)).sort((a, b) => b[1] - a[1]);
+
+  const pct = t.visible ? Math.min(100, Math.round((t.loaded / t.visible) * 100)) : 0;
+  const pagesLeft = Math.ceil(Math.max(0, t.visible - t.loaded) / dg.PER_PAGE);
+  let status;
+  if (r.error) status = html`<span class="err">${r.error}</span>`;
+  else if (!t.done) {
+    const eta = dg.estimateSeconds(pagesLeft);
+    status = t.loaded
+      ? html`Checked ${num(t.loaded)} of ${num(t.visible)} records${eta > 15 ? html` · about ${eta > 90 ? `${Math.round(eta / 60)} min` : `${Math.round(eta / 10) * 10} s`} left` : ""}…`
+      : "Opening the shop's stock…";
+  } else {
+    status = html`Checked ${num(t.loaded)} records${t.cachedAt && Date.now() - t.cachedAt > 60e3 ? html` · updated ${ago(t.cachedAt)}` : ""}`;
+  }
+
+  const sellerInfo = r.users.map((u) => {
+    const s = r.sellers.get(u);
+    return s ? `${u} · ${num(s.num_for_sale)} for sale` : u;
+  }).join(" + ");
+
+  const recordCards = records.map((m) => {
+    const pl = [...m.record.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
+    return listingRow(m.listing, html`<span class="why ${m.sure ? "" : "maybe"}">${m.sure ? "♫ You play " : "Another version of "}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`);
+  });
+
+  const artistGroups = artists.map((g) => {
+    const pl = [...g.artist.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
+    const shown = g.listings.slice(0, 4);
+    const more = g.listings.length - shown.length;
+    return html`<div class="group">
+      <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}</span></div>
+      ${shown.map((l) => listingRow(l))}
+      ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
+    </div>`;
+  });
+
+  const nothingYet = !records.length && !artists.length;
+  render(el, html`
+    <header class="results-head">
+      <a class="back" href="#/map" aria-label="Back to map">‹</a>
+      <div class="titles"><h1>${r.shop.name}</h1><p class="muted small">${sellerInfo}</p></div>
+      <button class="icon" data-act="reload" type="button" aria-label="Reload all stock" title="Reload all stock" ${t.done ? "" : html`disabled`}>↻</button>
+    </header>
+    <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
+    <p class="status muted small">${r.stage || status}</p>
+
+    ${chips.length > 1 ? html`<div class="chips" role="tablist">
+      <button type="button" class="chip ${r.filter === "all" ? "on" : ""}" data-filter="all">All playlists</button>
+      ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)} <small>${n}</small></button>`)}
+    </div>` : ""}
+
+    ${records.length ? html`<section class="results">
+      <h2>On your playlists <span class="count">${records.length}</span></h2>
+      ${recordCards}
+    </section>` : ""}
+
+    ${artists.length ? html`<section class="results">
+      <h2>Artists you play <span class="count">${plural(artistListings, "record")}</span></h2>
+      ${artistGroups}
+    </section>` : ""}
+
+    ${nothingYet ? html`<p class="empty">${t.done && !r.stage
+      ? html`Nothing from your playlists in this shop's stock right now.<br><a href="#/settings">Add more playlists</a> or try another shop.`
+      : html`<span class="spinner"></span> Looking through the shop's records…`}</p>` : ""}
+
+    ${t.total > t.visible ? html`<p class="note muted small">Discogs only shows apps a shop's newest ${num(t.visible)} listings (this shop has ${num(t.total)}), so ask staff about older stock too.</p>` : ""}
+  `);
+  if (r.expanded) {
+    for (const key of r.expanded) expandGroup(r, key);
+  }
+}
+
+function expandGroup(r, key) {
+  const g = r.acc.artists.get(key);
+  const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
+  if (!g || !btn) return;
+  const sorted = [...g.listings].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
+  const div = document.createElement("div");
+  render(div, html`${sorted.slice(4).map((l) => listingRow(l))}`);
+  btn.replaceWith(...div.childNodes);
+}
+
+$("#view-results").addEventListener("click", (e) => {
+  const r = run;
+  if (!r) return;
+  const chip = e.target.closest("[data-filter]");
+  if (chip) {
+    r.filter = chip.dataset.filter;
+    renderResults(r);
+    return;
+  }
+  const more = e.target.closest("[data-more]");
+  if (more) {
+    (r.expanded ||= new Set()).add(more.dataset.more);
+    expandGroup(r, more.dataset.more);
+    return;
+  }
+  const item = e.target.closest("[data-listing]");
+  if (item) {
+    showListing(r.listings.get(item.dataset.listing), r);
+    return;
+  }
+  if (e.target.closest("[data-act=reload]")) {
+    Promise.all(r.users.map((u) => dg.forgetInventory(u))).then(() => {
+      const key = r.shop.key;
+      stopResults();
+      openResults(key);
+    });
+  }
+});
+
+/** Big, clear card you can show to the shop staff. */
+function showListing(l, r) {
+  if (!l) return;
+  const modal = $("#modal");
+  const notes = l.comments ? html`<p class="notes">“${l.comments}”</p>` : "";
+  render(modal, html`<div class="dialog" role="dialog" aria-modal="true" aria-label="${l.artist} – ${l.title}">
+    <button class="close" data-act="close" type="button" aria-label="Close">×</button>
+    ${safeUrl(l.thumb) ? html`<img class="cover" src="${safeUrl(l.thumb)}" alt="">` : ""}
+    <p class="muted small">Show this to the staff</p>
+    <h2>${l.title}</h2>
+    <p class="artist">${l.artist}</p>
+    <dl>
+      ${l.label ? html`<dt>Label</dt><dd>${l.label}</dd>` : ""}
+      ${l.catno && l.catno !== "none" ? html`<dt>Cat. no.</dt><dd class="big">${l.catno}</dd>` : ""}
+      <dt>Format</dt><dd>${l.format}${l.year ? ` · ${l.year}` : ""}</dd>
+      <dt>Condition</dt><dd>Record ${grade(l.condition)}${l.sleeve ? ` · Sleeve ${grade(l.sleeve)}` : ""}</dd>
+      <dt>Price</dt><dd class="big">${price(l.price)}</dd>
+      <dt>Discogs item</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${l.seller}` : ""}</dd>
+    </dl>
+    ${notes}
+    <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
+  </div>`);
+  modal.hidden = false;
+}
+
+$("#modal").addEventListener("click", (e) => {
+  if (e.target.id === "modal" || e.target.closest("[data-act=close]")) $("#modal").hidden = true;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("#modal").hidden) $("#modal").hidden = true;
+  else closeSheet();
+});
+
+// ---------------------------------------------------------------------------
+// My shops
+
+async function renderShops() {
+  await shops.load();
+  const el = $("#view-shops");
+  const linked = shops.list().filter((s) => shops.isLinked(s));
+  if (here) linked.sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b));
+  else linked.sort((a, b) => a.name.localeCompare(b.name));
+  const cachedAt = new Map();
+  await Promise.all(linked.flatMap((s) => shops.linksFor(s).map(async (u) => {
+    const inv = await idb.get(`inv:${u.toLowerCase()}`).catch(() => null);
+    if (inv) cachedAt.set(s.key, Math.max(cachedAt.get(s.key) || 0, inv.at));
+  })));
+  render(el, html`
+    <header class="page-head"><h1>My shops</h1>
+      <p class="muted">Record shops linked to their Discogs stock${here ? ", nearest first" : ""}.</p></header>
+    ${linked.length ? html`<ul class="shop-list">${linked.map((s) => html`<li>
+      <a href="#/results/${encodeURIComponent(s.key)}">
+        <span class="info"><b>${s.name}</b>
+          <span class="muted small">${[here && shops.formatDistance(shops.distanceM(here, s)), shops.linksFor(s).join(" + "),
+            cachedAt.has(s.key) && `stock saved ${ago(cachedAt.get(s.key))}`].filter(Boolean).join(" · ")}</span></span>
+        <span class="go">Check ›</span>
+      </a></li>`)}</ul>`
+      : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}
+    <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>
+  `);
+}
+
+// ---------------------------------------------------------------------------
+// Start
+
+function handleError(err) {
+  console.error(err);
+  if (err?.needsLogin) {
+    toast(err.message);
+    if (route.name !== "setup") go("#/settings");
+  } else toast(err?.message || "Something went wrong.");
+}
+
+async function devConfig() {
+  // Local testing only: tokens from a git-ignored file next to the app.
+  if (!["127.0.0.1", "localhost"].includes(location.hostname)) return;
+  try {
+    const res = await fetch("dev-config.json", { cache: "no-store" });
+    if (!res.ok) return;
+    const c = await res.json();
+    if (c.discogsToken && !dg.getToken()) dg.setToken(c.discogsToken);
+    if (c.spotifyAccessToken && !sp.isSignedIn()) sp.useDevToken(c.spotifyAccessToken, c.spotifyExpiresAt);
+  } catch {
+    /* no dev config */
+  }
+}
+
+async function start() {
+  try {
+    if (await sp.handleRedirect()) toast("Spotify connected.");
+  } catch (err) {
+    handleError(err);
+  }
+  await devConfig();
+  if (dg.getToken() && !discogsUser) {
+    dg.identity().then((me) => { discogsUser = me.username; prefs.set("discogsUser", discogsUser); }).catch(() => {});
+  }
+  window.addEventListener("hashchange", onRoute);
+  onRoute();
+}
+
+start();

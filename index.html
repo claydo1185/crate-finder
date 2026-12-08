@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://api.discogs.com https://api.spotify.com https://accounts.spotify.com https://overpass-api.de https://maps.mail.ru; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Crate Finder</title>
+  <meta name="description" content="Find the records from your Spotify playlists in the record shop you're standing in.">
+  <meta name="theme-color" content="#1b1a17">
+  <meta name="apple-mobile-web-app-title" content="Crate Finder">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="vendor/leaflet/leaflet.js" defer></script>
+  <script src="js/app.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <section id="view-map" class="view" hidden>
+      <div id="map" aria-label="Map of record shops"></div>
+      <div class="map-top">
+        <div class="brand"><span class="logo" aria-hidden="true"></span>Crate Finder</div>
+        <div id="map-status" class="pill" hidden></div>
+      </div>
+      <div id="here-banner" class="here" hidden></div>
+      <button id="locate" class="fab" type="button" aria-label="Show where I am">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" fill="none"/></svg>
+      </button>
+      <div id="sheet" class="sheet" hidden></div>
+    </section>
+
+    <section id="view-results" class="view page" hidden></section>
+    <section id="view-shops" class="view page" hidden></section>
+    <section id="view-settings" class="view page" hidden></section>
+    <section id="view-setup" class="view page" hidden></section>
+  </main>
+
+  <nav id="tabs" class="tabs" hidden>
+    <a href="#/map" data-tab="map">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+      <span>Map</span>
+    </a>
+    <a href="#/shops" data-tab="shops">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5"/></svg>
+      <span>My shops</span>
+    </a>
+    <a href="#/settings" data-tab="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      <span>Settings</span>
+    </a>
+  </nav>
+
+  <div id="modal" class="modal" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript>Crate Finder needs JavaScript.</noscript>
+</body>
+</html>

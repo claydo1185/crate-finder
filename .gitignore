@@ -1,0 +1,5 @@
+# Local testing only: holds real tokens. Never commit.
+dev-config.json
+node_modules/
+__pycache__/
+.DS_Store

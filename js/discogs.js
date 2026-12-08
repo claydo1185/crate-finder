@@ -1,0 +1,283 @@
+// Discogs API: shop stock, user lookups, and a rate limiter that keeps under 60 requests a minute.
+import { idb, prefs } from "./store.js";
+
+const API = "https://api.discogs.com";
+export const PER_PAGE = 100;
+export const MAX_PAGES = 100; // Discogs only lets apps page through another seller's newest 10,000 listings
+const FRESH_MS = 6 * 3600e3; // reuse a shop's stock for 6 hours, then add what's new
+const FULL_REFRESH_MS = 7 * 864e5; // reload everything weekly so sold records drop off
+
+export class DiscogsError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const abortError = () => new DOMException("Stopped", "AbortError");
+
+/**
+ * Starts at most `max` requests per rolling `windowMs`, `concurrency` at a time, and paces them:
+ * a burst of up to `burst`, then one every `intervalMs`. (Discogs cuts off bursts of ~25 quick requests,
+ * and its "too many requests" answer can't be read by a browser, so it looks like a network error.)
+ */
+class Limiter {
+  constructor({ max, windowMs, concurrency, burst, intervalMs }) {
+    Object.assign(this, { max, windowMs, concurrency, burst, intervalMs });
+    this.tokens = burst;
+    this.refilledAt = Date.now();
+    this.starts = [];
+    this.active = 0;
+    this.queue = [];
+    this.timer = null;
+    this.blockedUntil = 0;
+  }
+
+  run(fn, { signal, priority = false } = {}) {
+    return new Promise((resolve, reject) => {
+      const job = { fn, resolve, reject, signal };
+      if (priority) this.queue.unshift(job);
+      else this.queue.push(job);
+      signal?.addEventListener("abort", () => {
+        const i = this.queue.indexOf(job);
+        if (i >= 0) {
+          this.queue.splice(i, 1);
+          reject(abortError());
+        }
+      }, { once: true });
+      this.pump();
+    });
+  }
+
+  /** After a 429: start nothing for a while, then go slowly. */
+  backoff(ms) {
+    this.blockedUntil = Math.max(this.blockedUntil, Date.now() + ms);
+    this.tokens = 0; // and no burst afterwards: refilling starts when the pause ends
+    this.refilledAt = this.blockedUntil;
+  }
+
+  refill(now) {
+    if (now <= this.refilledAt) return;
+    this.tokens = Math.min(this.burst, this.tokens + (now - this.refilledAt) / this.intervalMs);
+    this.refilledAt = now;
+  }
+
+  pump() {
+    if (this.timer) return;
+    while (this.queue.length && this.active < this.concurrency) {
+      const now = Date.now();
+      this.starts = this.starts.filter((t) => now - t < this.windowMs);
+      this.refill(now);
+      let wait = this.blockedUntil - now;
+      if (this.starts.length >= this.max) wait = Math.max(wait, this.windowMs - (now - this.starts[0]) + 50);
+      if (this.tokens < 1) wait = Math.max(wait, (1 - this.tokens) * this.intervalMs + 5);
+      if (wait > 0) {
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          this.pump();
+        }, wait);
+        return;
+      }
+      const job = this.queue.shift();
+      if (job.signal?.aborted) {
+        job.reject(abortError());
+        continue;
+      }
+      this.starts.push(now);
+      this.tokens -= 1;
+      this.active += 1;
+      Promise.resolve()
+        .then(job.fn)
+        .then(job.resolve, job.reject)
+        .finally(() => {
+          this.active -= 1;
+          this.pump();
+        });
+    }
+  }
+
+}
+
+// Discogs allows 60 requests per rolling minute per user, and rejected requests count too.
+export const limiter = new Limiter({ max: 55, windowMs: 60_000, concurrency: 2, burst: 8, intervalMs: 1100 });
+
+export function getToken() {
+  return prefs.get("discogsToken", "");
+}
+
+export function setToken(token) {
+  if (token) prefs.set("discogsToken", token.trim());
+  else prefs.del("discogsToken");
+}
+
+export async function request(path, params = {}, { signal, priority = false } = {}) {
+  const token = getToken();
+  if (!token) throw new DiscogsError("Add your Discogs token in Settings first.", 401);
+  const url = new URL(API + path);
+  for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, v);
+  for (let attempt = 0; ; attempt += 1) {
+    let res;
+    try {
+      // Retries jump the queue so a shop's pages finish in order.
+      res = await limiter.run(() => fetch(url, { headers: { Authorization: `Discogs token=${token}` }, signal }),
+        { signal, priority: priority || attempt > 0 });
+    } catch (err) {
+      if (err.name === "AbortError" || attempt >= 5 || !navigator.onLine) {
+        if (err.name !== "AbortError") throw new DiscogsError("Couldn't reach Discogs. Check your connection.", 0);
+        throw err;
+      }
+      limiter.backoff(15_000 * (attempt + 1)); // most likely Discogs saying "slow down"
+      continue;
+    }
+    if (res.status === 429 && attempt < 5) {
+      limiter.backoff(15_000 * (attempt + 1));
+      continue;
+    }
+    if (res.status >= 500 && attempt < 2) {
+      await sleep(2000);
+      continue;
+    }
+    if (!res.ok) {
+      let message = "";
+      try {
+        message = (await res.json()).message || "";
+      } catch {
+        /* not JSON */
+      }
+      if (res.status === 401) message = "Discogs didn't accept your token. Check it in Settings.";
+      throw new DiscogsError(message || `Discogs error ${res.status}`, res.status);
+    }
+    return res.json();
+  }
+}
+
+export function identity() {
+  return request("/oauth/identity", {}, { priority: true });
+}
+
+/** A Discogs user's public profile, cached for a week (misses too, so guesses stay cheap). */
+export async function user(name, { fresh = false, signal } = {}) {
+  const key = `user:${name.toLowerCase()}`;
+  const cached = await idb.get(key);
+  if (cached && !fresh && Date.now() - cached.at < 7 * 864e5) {
+    if (cached.missing) throw new DiscogsError(`No Discogs user called ${name}`, 404);
+    return cached.data;
+  }
+  try {
+    const data = await request(`/users/${encodeURIComponent(name)}`, {}, { signal, priority: true });
+    const keep = {
+      username: data.username, name: data.name || "", location: data.location || "", home_page: data.home_page || "",
+      num_for_sale: data.num_for_sale || 0, seller_rating: data.seller_rating, seller_num_ratings: data.seller_num_ratings || 0,
+      avatar_url: data.avatar_url || "", uri: data.uri || `https://www.discogs.com/user/${data.username}`,
+    };
+    await idb.set(key, { at: Date.now(), data: keep });
+    return keep;
+  } catch (err) {
+    if (err.status === 404) await idb.set(key, { at: Date.now(), missing: true });
+    throw err;
+  }
+}
+
+function compact(l, seller) {
+  const r = l.release || {};
+  return {
+    id: l.id, seller,
+    artist: r.artist || "", title: r.title || "", format: r.format || "", year: r.year || null,
+    label: r.label || "", catno: r.catalog_number || "", thumb: r.thumbnail || "", releaseId: r.id,
+    price: l.price ? { value: l.price.value, currency: l.price.currency } : null,
+    condition: l.condition || "", sleeve: l.sleeve_condition || "", posted: l.posted || "",
+    comments: (l.comments || "").slice(0, 160),
+    uri: l.uri || `https://www.discogs.com/sell/item/${l.id}`,
+  };
+}
+
+function inventoryPage(seller, page, opts) {
+  return request(`/users/${encodeURIComponent(seller)}/inventory`,
+    { per_page: PER_PAGE, page, sort: "listed", sort_order: "desc" }, opts);
+}
+
+/**
+ * A seller's stock, newest first, streamed in batches.
+ * onBatch(listings) gets each new batch (cached stock first); onProgress({loaded, total, done, cachedAt}).
+ */
+export async function loadInventory(seller, { onBatch = () => {}, onProgress = () => {}, signal, forceFull = false } = {}) {
+  const key = `inv:${seller.toLowerCase()}`;
+  const cached = forceFull ? null : await idb.get(key);
+  const save = async (value) => {
+    try {
+      await idb.set(key, value);
+    } catch (err) {
+      console.warn("Couldn't cache stock", err); // storage full: still works, just not cached
+    }
+  };
+
+  if (cached && Date.now() - (cached.fullAt || 0) < FULL_REFRESH_MS) {
+    onBatch(cached.listings);
+    onProgress({ loaded: cached.listings.length, total: cached.total, done: false, cachedAt: cached.at });
+    if (Date.now() - cached.at < FRESH_MS) {
+      onProgress({ loaded: cached.listings.length, total: cached.total, done: true, cachedAt: cached.at });
+      return cached;
+    }
+    // Only fetch what's been listed since last time.
+    const known = new Set(cached.listings.map((l) => l.id));
+    const fresh = [];
+    let total = cached.total;
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const body = await inventoryPage(seller, page, { signal, priority: true });
+      total = body.pagination.items;
+      const batch = body.listings.map((l) => compact(l, seller));
+      const added = batch.filter((l) => !known.has(l.id));
+      fresh.push(...added);
+      onBatch(added);
+      onProgress({ loaded: cached.listings.length + fresh.length, total, done: false, cachedAt: cached.at });
+      if (added.length < batch.length || page >= body.pagination.pages) break;
+    }
+    const out = { ...cached, at: Date.now(), total, listings: [...fresh, ...cached.listings].slice(0, MAX_PAGES * PER_PAGE) };
+    await save(out);
+    onProgress({ loaded: out.listings.length, total, done: true, cachedAt: out.at });
+    return out;
+  }
+
+  // Whole stock (up to the newest 10,000): page 1 first, then the rest in parallel within the rate limit.
+  const first = await inventoryPage(seller, 1, { signal, priority: true });
+  const total = first.pagination.items;
+  const pages = Math.min(first.pagination.pages, MAX_PAGES);
+  const byPage = [first.listings.map((l) => compact(l, seller))];
+  let loaded = byPage[0].length;
+  onBatch(byPage[0]);
+  onProgress({ loaded, total, done: pages <= 1, cachedAt: null });
+  const rest = [];
+  for (let page = 2; page <= pages; page += 1) {
+    rest.push(inventoryPage(seller, page, { signal }).then((body) => {
+      const batch = body.listings.map((l) => compact(l, seller));
+      byPage[page - 1] = batch;
+      loaded += batch.length;
+      onBatch(batch);
+      onProgress({ loaded, total, done: false, cachedAt: null });
+    }));
+  }
+  const results = await Promise.allSettled(rest);
+  if (signal?.aborted) throw abortError();
+  const failed = results.filter((r) => r.status === "rejected");
+  const seen = new Set();
+  const listings = byPage.flat().filter((l) => l && !seen.has(l.id) && seen.add(l.id));
+  const out = { at: Date.now(), fullAt: failed.length ? 0 : Date.now(), total, listings };
+  await save(out);
+  onProgress({ loaded: listings.length, total, done: true, cachedAt: out.at, partial: failed.length > 0 });
+  if (failed.length && failed.length === rest.length && rest.length) throw failed[0].reason;
+  return out;
+}
+
+export async function forgetInventory(seller) {
+  await idb.del(`inv:${seller.toLowerCase()}`);
+}
+
+/** Roughly how long the rest of a full load will take. */
+export function estimateSeconds(pagesLeft) {
+  if (pagesLeft <= 0) return 0;
+  limiter.refill(Date.now());
+  const quick = Math.min(pagesLeft, Math.floor(limiter.tokens));
+  const blocked = Math.max(0, limiter.blockedUntil - Date.now()) / 1000;
+  return Math.ceil(blocked + quick * 0.3 + (pagesLeft - quick) * (limiter.intervalMs / 1000));
+}

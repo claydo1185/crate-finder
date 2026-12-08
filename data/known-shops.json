@@ -1,0 +1,322 @@
+{
+ "updated": "2026-12-08",
+ "areas": [
+  [
+   59.25,
+   17.9,
+   59.4,
+   18.2
+  ]
+ ],
+ "shops": [
+  {
+   "osm": "node/10247546178",
+   "name": "Andra Jazz",
+   "lat": 59.34403,
+   "lon": 18.035975,
+   "website": "https://www.andrajazz.se/",
+   "discogs": [
+    "AndraJazz"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/14053852115",
+   "name": "Arketyp",
+   "lat": 59.317259,
+   "lon": 18.054835,
+   "website": "https://www.arketyp.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/2342531100",
+   "name": "Bengans",
+   "lat": 59.330187,
+   "lon": 18.065234,
+   "website": "https://www.bengans.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/14017489256",
+   "name": "Bläddringscentralen",
+   "lat": 59.336744,
+   "lon": 18.032313,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/9034716717",
+   "name": "Bromma Records",
+   "lat": 59.335143,
+   "lon": 17.952147,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/7222046362",
+   "name": "Cosmos Factory",
+   "lat": 59.341443,
+   "lon": 18.049513,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/13381833910",
+   "name": "Delicious Goldfish Records",
+   "lat": 59.365789,
+   "lon": 17.990005,
+   "website": "https://dgr.se",
+   "discogs": []
+  },
+  {
+   "osm": "node/12132323636",
+   "name": "Djungel & Jazz",
+   "lat": 59.318065,
+   "lon": 18.073238,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/10247541640",
+   "name": "Fade Records",
+   "lat": 59.31213,
+   "lon": 18.079342,
+   "website": "https://www.fade.se/",
+   "discogs": [
+    "Fade-records"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/5825287524",
+   "name": "Gellborn Records",
+   "lat": 59.346151,
+   "lon": 18.053175,
+   "website": "https://www.gellbornrecords.com",
+   "discogs": []
+  },
+  {
+   "osm": "node/7624993646",
+   "name": "House of Oldies",
+   "lat": 59.343501,
+   "lon": 18.035518,
+   "website": "https://houseofoldies.se",
+   "discogs": []
+  },
+  {
+   "osm": "node/2605888182",
+   "name": "LH Musik och Audio",
+   "lat": 59.303414,
+   "lon": 18.125118,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/12458767177",
+   "name": "Mickes Serier, CD & Vinyl",
+   "lat": 59.317323,
+   "lon": 18.032604,
+   "website": "https://mickes-cdvinyl.se",
+   "discogs": [
+    "Mickes-skivor"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/6187968637",
+   "name": "Nostalgipalatset",
+   "lat": 59.343946,
+   "lon": 18.038899,
+   "website": "http://www.nostalgipalatset.com/se/",
+   "discogs": [
+    "nostalgipalatset"
+   ],
+   "how": "Discogs home page is the shop's website"
+  },
+  {
+   "osm": "node/6602795590",
+   "name": "Pet Sounds",
+   "lat": 59.31217,
+   "lon": 18.078059,
+   "website": "https://petsounds.se/",
+   "discogs": [
+    "petsoundsrecords"
+   ],
+   "how": "Discogs home page is the shop's website"
+  },
+  {
+   "osm": "node/13023093373",
+   "name": "Record Hunter",
+   "lat": 59.338645,
+   "lon": 18.036181,
+   "website": "https://recordhunter.se/",
+   "discogs": [
+    "recordhuntersweden"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/12451448049",
+   "name": "Record Mania",
+   "lat": 59.31736,
+   "lon": 18.074969,
+   "website": "https://recordmania.se",
+   "discogs": [
+    "recordmania.se",
+    "RecordManiaSweden"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/4840006621",
+   "name": "Recordcenter",
+   "lat": 59.365682,
+   "lon": 17.991332,
+   "website": "https://www.recordcenter.se/",
+   "discogs": [
+    "Recordcenter_solna"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/12681502062",
+   "name": "Records & Movies",
+   "lat": 59.325125,
+   "lon": 18.007716,
+   "website": "https://recordsandmovies.se/",
+   "discogs": [
+    "recordsandmovies.se"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/13997407597",
+   "name": "Records and Movies",
+   "lat": 59.331061,
+   "lon": 18.047192,
+   "website": "https://recordsandmovies.se",
+   "discogs": [
+    "recordsandmovies.se"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/7271858006",
+   "name": "Runtrunt",
+   "lat": 59.341,
+   "lon": 18.042666,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/12049093620",
+   "name": "Råsunda Records",
+   "lat": 59.365255,
+   "lon": 17.996526,
+   "website": "https://rasundarecords.com/",
+   "discogs": []
+  },
+  {
+   "osm": "node/13023093374",
+   "name": "Skivbörsen",
+   "lat": 59.338642,
+   "lon": 18.035659,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/10247550426",
+   "name": "SkivHögen",
+   "lat": 59.316766,
+   "lon": 18.073323,
+   "website": "http://www.skivhogen.com",
+   "discogs": [
+    "SkivHogen"
+   ],
+   "how": "Discogs home page is the shop's website"
+  },
+  {
+   "osm": "node/7687446266",
+   "name": "Snickars Records",
+   "lat": 59.318209,
+   "lon": 18.073323,
+   "website": "https://www.snickarsrecords.com/",
+   "discogs": [
+    "snickarsrecords"
+   ],
+   "how": "link on the shop's website"
+  },
+  {
+   "osm": "node/12049093621",
+   "name": "Solna Skivbörs",
+   "lat": 59.365234,
+   "lon": 17.996399,
+   "website": "https://solnaskivbors.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/4751475660",
+   "name": "Sound Pollution",
+   "lat": 59.324697,
+   "lon": 18.068313,
+   "website": "https://www.soundpollution.se",
+   "discogs": []
+  },
+  {
+   "osm": "node/12106294748",
+   "name": "Stockholms serie- och skivhandel",
+   "lat": 59.334871,
+   "lon": 18.085753,
+   "website": "https://www.stockholmsserieoskivhandel.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/5825287525",
+   "name": "Stockholms Skivbörs",
+   "lat": 59.34146,
+   "lon": 18.049489,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/7648832803",
+   "name": "Söders vinyl och retro",
+   "lat": 59.317616,
+   "lon": 18.055105,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/7437177800",
+   "name": "The Golden Oldies Shop",
+   "lat": 59.34317,
+   "lon": 18.039207,
+   "website": "https://www.goldenoldies.se",
+   "discogs": []
+  },
+  {
+   "osm": "node/14002644535",
+   "name": "The Rocking Chair",
+   "lat": 59.299418,
+   "lon": 17.981342,
+   "website": "https://therockingchair.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/10247565406",
+   "name": "Vinylshop",
+   "lat": 59.31859,
+   "lon": 18.071652,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/7165720960",
+   "name": "Wasa Skivbörs",
+   "lat": 59.34144,
+   "lon": 18.043993,
+   "website": "",
+   "discogs": []
+  }
+ ]
+}

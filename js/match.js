@@ -1,0 +1,266 @@
+// Matching a shop's Discogs stock against your Spotify playlists.
+// Pure functions only (no browser APIs), so they can be tested with Node.
+
+const EDITION_WORDS =
+  "remaster(?:ed)?|deluxe|edition|anniversary|expanded|version|bonus|mono|stereo|" +
+  "explicit|clean|reissue|special|collector'?s|super|legacy|remix(?:es)?";
+const PAREN_EDITION = new RegExp(`\\s*[\\(\\[][^\\)\\]]*\\b(?:${EDITION_WORDS})\\b[^\\)\\]]*[\\)\\]]`, "gi");
+const DASH_EDITION = new RegExp(`\\s+-\\s+[^-]*\\b(?:${EDITION_WORDS})\\b.*$`, "i");
+
+// Names that say nothing about taste, so they never count as "an artist you play".
+const NON_ARTISTS = new Set(["various", "various artists", "unknown artist", "unknown", "traditional",
+  "anonymous", "no artist", "none"]);
+
+export function normalize(text) {
+  return (text || "")
+    .normalize("NFKD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/^the\s+/, "")
+    .replace(/\s+/g, " ");
+}
+
+/** "Abbey Road (Remastered 2019)" -> "Abbey Road"; "Rumours - Super Deluxe" -> "Rumours". */
+export function cleanTitle(title) {
+  const cleaned = (title || "").replace(PAREN_EDITION, "").replace(DASH_EDITION, "").trim();
+  return cleaned || (title || "").trim();
+}
+
+/** Title for comparing: cleaned, normalized, without a trailing "EP"/"LP". */
+export function titleKey(title) {
+  return normalize(cleanTitle(title)).replace(/\s+(?:e p|ep|lp)$/, "").trim();
+}
+
+/** Title with every bracketed part and " - ..." suffix removed: "A Dream (Ron Trent Refix)" -> "a dream". */
+export function looseKey(title) {
+  const t = (title || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, "").replace(/\s+-\s+.*$/, "");
+  return normalize(t).replace(/\s+(?:e p|ep|lp)$/, "").trim();
+}
+
+/** Discogs adds "(2)" to tell same-named artists apart and "*" for name variations. */
+export function cleanDiscogsArtist(name) {
+  return (name || "").replace(/\s*\(\d+\)/g, "").replace(/\*/g, "").trim();
+}
+
+/** "A Feat. B", "A & B", "A, B" -> the whole string plus each part. */
+export function artistParts(name) {
+  const whole = cleanDiscogsArtist(name);
+  const parts = whole.split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?|\bfeaturing\b|\bvs\.?|\bpresents\b|\bwith\b|\band\b)\s*/i);
+  const out = [whole, ...parts].map((p) => p.trim()).filter(Boolean);
+  return [...new Set(out)];
+}
+
+function bigrams(s) {
+  const m = new Map();
+  for (let i = 0; i < s.length - 1; i++) {
+    const b = s.slice(i, i + 2);
+    m.set(b, (m.get(b) || 0) + 1);
+  }
+  return m;
+}
+
+/** 0..1 similarity of two already-normalized strings (bigram overlap, plus containment). */
+export function similarityNorm(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  let score = 0;
+  if (a.length >= 2 && b.length >= 2) {
+    const A = bigrams(a), B = bigrams(b);
+    let inter = 0;
+    for (const [k, v] of A) {
+      const w = B.get(k);
+      if (w) inter += Math.min(v, w);
+    }
+    score = (2 * inter) / (a.length - 1 + (b.length - 1));
+  }
+  if (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))) score = Math.max(score, 0.8);
+  return score;
+}
+
+export function similarity(a, b) {
+  return similarityNorm(normalize(a), normalize(b));
+}
+
+function words(normText) {
+  return normText.split(" ").filter((w) => w.length >= 3 && !["and", "feat", "the"].includes(w));
+}
+
+/**
+ * Build a lookup from playlist tracks.
+ * tracks: [{name, artists: [..], album, albumArtists: [..], albumType, playlist}]
+ */
+export function buildIndex(tracks) {
+  const artists = new Map(); // normalized name -> {name, songs, playlists:Set}
+  const recordsByKey = new Map();
+  for (const t of tracks) {
+    for (const name of t.artists || []) {
+      const key = normalize(name);
+      if (!key || NON_ARTISTS.has(key)) continue;
+      const a = artists.get(key) || { name, songs: 0, playlists: new Set() };
+      a.songs += 1;
+      a.playlists.add(t.playlist);
+      artists.set(key, a);
+    }
+    const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
+    const rkey = `${albumArtists.map(normalize).join("|")}|${titleKey(t.album)}`;
+    let rec = recordsByKey.get(rkey);
+    if (!rec) {
+      rec = {
+        key: rkey, title: t.album || "", artists: albumArtists, type: t.albumType || "album",
+        titleKeys: new Map([[titleKey(t.album), cleanTitle(t.album)]]), looseKeys: new Map(), artistKeys: new Set(albumArtists.map(normalize)),
+        tracks: [], playlists: new Set(),
+      };
+      recordsByKey.set(rkey, rec);
+    }
+    rec.tracks.push(t.name);
+    // Singles and EPs are often named after a track. Keys map to the name to show ("You play ...").
+    const tk = titleKey(t.name);
+    if (!rec.titleKeys.has(tk)) rec.titleKeys.set(tk, cleanTitle(t.name));
+    for (const x of [t.album, t.name]) {
+      const lk = looseKey(x);
+      if (lk.length >= 3 && !rec.looseKeys.has(lk)) rec.looseKeys.set(lk, cleanTitle(x));
+    }
+    for (const n of t.artists || []) rec.artistKeys.add(normalize(n));
+    rec.playlists.add(t.playlist);
+  }
+  const recordsByWord = new Map();
+  for (const rec of recordsByKey.values()) {
+    for (const ak of rec.artistKeys) {
+      if (NON_ARTISTS.has(ak)) continue; // "Unknown Artist - Untitled" would match every white label
+      for (const w of words(ak)) {
+        if (!recordsByWord.has(w)) recordsByWord.set(w, new Set());
+        recordsByWord.get(w).add(rec);
+      }
+    }
+  }
+  return { artists, records: [...recordsByKey.values()], recordsByWord };
+}
+
+/**
+ * Decide what a shop listing is to you.
+ * listing: {artist, title, ...}
+ * returns {kind: "record", record, score, sure} | {kind: "artist", artistKey} | null
+ */
+export function matchListing(listing, index) {
+  const parts = artistParts(listing.artist).map(normalize).filter(Boolean);
+  const isVarious = parts.some((p) => p === "various" || p === "various artists");
+  const lTitle = titleKey(listing.title);
+  const lLoose = looseKey(listing.title);
+
+  // 1. Is it one of the records on your playlists?
+  const candidates = new Set();
+  if (isVarious) {
+    for (const rec of index.records) if (rec.artistKeys.has("various artists") || rec.artistKeys.has("various")) candidates.add(rec);
+  } else {
+    for (const p of parts) for (const w of words(p)) for (const rec of index.recordsByWord.get(w) || []) candidates.add(rec);
+  }
+  let best = null;
+  for (const rec of candidates) {
+    let artistSim = isVarious ? 1 : 0;
+    if (!isVarious) {
+      for (const p of parts) for (const ak of rec.artistKeys) artistSim = Math.max(artistSim, similarityNorm(p, ak));
+    }
+    if (artistSim < 0.8) continue;
+    let titleSim = 0;
+    let matched = "";
+    for (const [tk, name] of rec.titleKeys) {
+      const sim = similarityNorm(lTitle, tk);
+      if (sim > titleSim) [titleSim, matched] = [sim, name];
+    }
+    let sure = titleSim >= 0.92;
+    if (titleSim < (isVarious ? 0.9 : 0.82)) {
+      // Another version of the same song or record (original vs remix/refix): worth showing, but not sure.
+      let looseSim = 0;
+      if (lLoose.length >= 3) {
+        for (const [lk, name] of rec.looseKeys) {
+          const sim = similarityNorm(lLoose, lk);
+          if (sim > looseSim) [looseSim, matched] = [sim, name];
+        }
+      }
+      if (looseSim < 0.92) continue;
+      titleSim = 0.8;
+      sure = false;
+    }
+    const score = titleSim + 0.2 * artistSim;
+    if (!best || score > best.score) best = { kind: "record", record: rec, score, sure, matched };
+  }
+  if (best) return best;
+
+  // 2. Is it by an artist you play?
+  if (!isVarious) {
+    const whole = parts[0];
+    for (const p of parts) {
+      // Short names like "Joe" only count when they are the whole credit, not a "feat." guest.
+      if (p.length < 4 && p !== whole) continue;
+      if (!NON_ARTISTS.has(p) && index.artists.has(p)) return { kind: "artist", artistKey: p };
+    }
+  }
+  return null;
+}
+
+/** Match many listings; returns {records: [...], artists: Map(key -> {artist, listings})}. */
+export function matchInventory(listings, index, into = null) {
+  const out = into || { records: [], artists: new Map(), seen: new Set() };
+  for (const l of listings) {
+    const id = `${l.seller || ""}:${l.id}`;
+    if (out.seen.has(id)) continue;
+    out.seen.add(id);
+    const m = matchListing(l, index);
+    if (!m) continue;
+    if (m.kind === "record") {
+      out.records.push({ listing: l, record: m.record, score: m.score, sure: m.sure, matched: m.matched });
+    } else {
+      const a = index.artists.get(m.artistKey);
+      if (!out.artists.has(m.artistKey)) out.artists.set(m.artistKey, { key: m.artistKey, artist: a, listings: [] });
+      out.artists.get(m.artistKey).listings.push(l);
+    }
+  }
+  return out;
+}
+
+/** Sorted results for display. */
+export function summarize(result) {
+  const records = [...result.records].sort((a, b) => (b.sure - a.sure) || (b.score - a.score)
+    || (a.listing.price?.value ?? 0) - (b.listing.price?.value ?? 0));
+  const artists = [...result.artists.values()].sort((a, b) => (b.artist.songs - a.artist.songs)
+    || (b.listings.length - a.listings.length) || a.artist.name.localeCompare(b.artist.name));
+  for (const g of artists) g.listings.sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
+  return { records, artists };
+}
+
+// ---------------------------------------------------------------------------
+// Linking map shops to Discogs accounts
+
+export function siteDomain(url) {
+  if (!url) return "";
+  try {
+    const u = new URL(/^[a-z]+:\/\//i.test(url) ? url : `http://${url}`);
+    return u.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Likely Discogs usernames for a shop, best guesses first. */
+export function usernameGuesses(name, website) {
+  const ascii = (s) => (s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  const compact = ascii(name).replace(/[^A-Za-z0-9]/g, "");
+  const domain = siteDomain(website);
+  const stem = domain.split(".")[0] || "";
+  const noRecords = compact.replace(/records?$/i, "");
+  const list = [domain, compact, stem, `${stem}records`, `${compact}Records`, noRecords, `${noRecords}-records`];
+  const seen = new Set();
+  return list.filter((g) => g && g.length >= 3 && !seen.has(g.toLowerCase()) && seen.add(g.toLowerCase()));
+}
+
+/** Pull a Discogs username out of a pasted link or name. */
+export function parseDiscogsShop(text) {
+  const t = (text || "").trim();
+  const m = t.match(/discogs\.com\/(?:[a-z]{2}\/)?(?:seller|user|shop|sell\/list\?seller=)\/?([^/?#\s]+)/i)
+    || t.match(/[?&]seller=([^&#\s]+)/i);
+  if (m) return decodeURIComponent(m[1]);
+  if (/^[A-Za-z0-9._-]{2,}$/.test(t)) return t;
+  return null;
+}

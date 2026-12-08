@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  normalize, cleanTitle, titleKey, artistParts, similarity, buildIndex, matchListing,
+  matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain,
+} from "../js/match.js";
+
+const T = (name, artists, album, extra = {}) => ({
+  name, artists, album, albumArtists: extra.albumArtists || artists, albumType: extra.type || "album",
+  playlist: extra.playlist || "Circuits",
+});
+
+test("normalize and titles", () => {
+  assert.equal(normalize("The Beatles"), "beatles");
+  assert.equal(normalize("Beyoncé"), "beyonce");
+  assert.equal(normalize("Simon & Garfunkel"), "simon and garfunkel");
+  assert.equal(normalize("坂本龍一"), "坂本龍一");
+  assert.equal(cleanTitle("Abbey Road (Remastered 2019)"), "Abbey Road");
+  assert.equal(cleanTitle("Nevermind - 20th Anniversary Edition"), "Nevermind");
+  assert.equal(cleanTitle("(What's the Story) Morning Glory?"), "(What's the Story) Morning Glory?");
+  assert.equal(titleKey("Timeless EP"), titleKey("Timeless"));
+  assert.equal(titleKey("Space Babe E.P."), "space babe");
+});
+
+test("artist parts split collaborations but keep group names", () => {
+  assert.deepEqual(artistParts("Hardsoul Feat. Ron Carroll"), ["Hardsoul Feat. Ron Carroll", "Hardsoul", "Ron Carroll"]);
+  assert.ok(artistParts("Louie Vega & The Martinez Brothers").includes("Louie Vega & The Martinez Brothers"));
+  assert.deepEqual(artistParts("Nirvana (2)"), ["Nirvana"]);
+  assert.deepEqual(artistParts("Prince*"), ["Prince"]);
+});
+
+test("similarity basics", () => {
+  assert.equal(similarity("", ""), 0);
+  assert.equal(similarity("Rumours", "rumours"), 1);
+  assert.ok(similarity("Rumours", "Tusk") < 0.3);
+  assert.ok(similarity("Back Together", "Back Together (Remix)") >= 0.8);
+});
+
+const tracks = [
+  T("We Are The Magic", ["WheelUP"], "We Are The Magic"),
+  T("Back Together", ["Hardsoul", "Ron Carroll"], "Back Together", { albumArtists: ["Hardsoul"], type: "single" }),
+  T("Glutes", ["Patrice Bäumel"], "Glutes", { type: "single" }),
+  T("Raindrops (Edit)", ["Pearson Sound"], "Raindrops", { type: "single" }),
+  T("Some Song", ["Pearson Sound"], "Other Thing", { type: "single", playlist: "Mixed Bag" }),
+  T("Track 1", ["Various Artists"], "Pulp Fiction (Music From The Motion Picture)", { albumArtists: ["Various Artists"] }),
+  T("Feel It", ["Unknown Artist"], "Bootleg"),
+];
+const index = buildIndex(tracks);
+
+test("index counts artists and skips non-artists", () => {
+  assert.equal(index.artists.get("pearson sound").songs, 2);
+  assert.deepEqual([...index.artists.get("pearson sound").playlists].sort(), ["Circuits", "Mixed Bag"]);
+  assert.ok(!index.artists.has("unknown artist"));
+  assert.ok(!index.artists.has("various artists"));
+});
+
+test("exact record matches", () => {
+  let m = matchListing({ artist: "WheelUP", title: "We Are The Magic" }, index);
+  assert.equal(m.kind, "record"); assert.ok(m.sure);
+  m = matchListing({ artist: "Hardsoul Feat. Ron Carroll", title: "Back Together" }, index);
+  assert.equal(m.kind, "record");
+  assert.equal(m.matched, "Back Together");
+  m = matchListing({ artist: "Patrice Bäumel", title: "Glutes EP" }, index);
+  assert.equal(m.kind, "record");
+  m = matchListing({ artist: "Various", title: "Pulp Fiction (Music From The Motion Picture)" }, index);
+  assert.equal(m.kind, "record");
+});
+
+test("a single from an album names the song you play", () => {
+  const idx = buildIndex([
+    T("Silly Love Songs - 2014 Remaster", ["Wings"], "Wings At The Speed Of Sound (Archive Collection)"),
+    T("Let 'Em In - 2014 Remaster", ["Wings"], "Wings At The Speed Of Sound (Archive Collection)"),
+  ]);
+  const m = matchListing({ artist: "Wings (2)", title: "Let 'Em In" }, idx);
+  assert.equal(m.kind, "record");
+  assert.equal(m.matched, "Let 'Em In");
+});
+
+test("other versions of a song are possible matches", () => {
+  const idx = buildIndex([T("A Dreams A Dream - Ron Trent Refix", ["Soul II Soul", "Ron Trent"], "A Dreams A Dream (Ron Trent Refix)",
+    { type: "single" })]);
+  const m = matchListing({ artist: "Soul II Soul", title: "A Dreams A Dream" }, idx);
+  assert.equal(m.kind, "record");
+  assert.equal(m.sure, false);
+});
+
+test("artist matches and non-matches", () => {
+  let m = matchListing({ artist: "Pearson Sound", title: "Something Else Entirely" }, index);
+  assert.deepEqual(m, { kind: "artist", artistKey: "pearson sound" });
+  assert.equal(matchListing({ artist: "Unknown Artist", title: "Feel It" }, index), null);
+  assert.equal(matchListing({ artist: "Various", title: "Disco Hits" }, index), null);
+  assert.equal(matchListing({ artist: "Simply Red", title: "Stars" }, index), null);
+  // short guest names don't count, whole credits do
+  const idx2 = buildIndex([T("Recognise", ["Arfa", "Joe"], "Recognise", { type: "single" })]);
+  assert.equal(matchListing({ artist: "Tony Yayo Feat. Joe", title: "Curious" }, idx2), null);
+  assert.deepEqual(matchListing({ artist: "Joe", title: "My Name Is Joe" }, idx2), { kind: "artist", artistKey: "joe" });
+  // same title, wrong artist
+  assert.equal(matchListing({ artist: "Someone Else", title: "We Are The Magic" }, index), null);
+});
+
+test("matchInventory groups and summarize sorts", () => {
+  const listings = [
+    { id: 1, seller: "s", artist: "Pearson Sound", title: "A", price: { value: 9 } },
+    { id: 2, seller: "s", artist: "Pearson Sound", title: "B", price: { value: 4 } },
+    { id: 3, seller: "s", artist: "WheelUP", title: "We Are The Magic", price: { value: 35 } },
+    { id: 3, seller: "s", artist: "WheelUP", title: "We Are The Magic", price: { value: 35 } }, // duplicate
+    { id: 4, seller: "s", artist: "Nobody", title: "Nothing", price: { value: 1 } },
+  ];
+  const res = summarize(matchInventory(listings, index));
+  assert.equal(res.records.length, 1);
+  assert.equal(res.artists.length, 1);
+  assert.deepEqual(res.artists[0].listings.map((l) => l.id), [2, 1]); // cheapest first
+});
+
+test("shop linking helpers", () => {
+  assert.equal(siteDomain("https://www.snickarsrecords.com/"), "snickarsrecords.com");
+  assert.equal(siteDomain("recordmania.se"), "recordmania.se");
+  const g = usernameGuesses("Snickars Records", "https://www.snickarsrecords.com/");
+  assert.ok(g.map((x) => x.toLowerCase()).includes("snickarsrecords"));
+  assert.ok(usernameGuesses("Record Mania", "https://recordmania.se").includes("recordmania.se"));
+  assert.ok(usernameGuesses("Fade Records", "https://www.fade.se/").map((x) => x.toLowerCase()).includes("fade-records"));
+  assert.equal(parseDiscogsShop("https://www.discogs.com/seller/recordmania.se/profile"), "recordmania.se");
+  assert.equal(parseDiscogsShop("https://www.discogs.com/user/RecordManiaSweden"), "RecordManiaSweden");
+  assert.equal(parseDiscogsShop("https://www.discogs.com/sell/list?seller=Fade-records"), "Fade-records");
+  assert.equal(parseDiscogsShop("snickarsrecords"), "snickarsrecords");
+  assert.equal(parseDiscogsShop("not a link at all"), null);
+});
