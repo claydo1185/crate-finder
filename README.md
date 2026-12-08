@@ -32,10 +32,12 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      of that pressing, from Discogs), artist or title. Tap the ⇅ button to reverse the order. Copies of
      the same record are one row, cheapest first.
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
-   - **Tap a cover to hear it.** With Spotify Premium, the song from your playlist (or the album, for
-     artist matches) plays on your Spotify app without leaving Crate Finder; tap the cover again to
-     pause. Without Premium, or until you reconnect Spotify in Settings once, a tap opens the song
-     in Spotify instead. The card has a **Play on Spotify** button too.
+   - **Tap a cover to hear it.** A 30-second preview from Apple Music plays inside Crate Finder: the
+     song from your playlist, or a track from the record (for artist matches and bargains). Tap the
+     cover again to stop. Nothing to sign in to. Rare records may not be on Apple Music.
+   - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
+     app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
+     Spotify in Settings once, it opens the song in Spotify instead.
    - **Is this a good price?** Once the stock is in, the app looks up the cheapest copy of each
      record on your playlists for sale anywhere on Discogs, and tags it **good price** (none cheaper),
      **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition (prices by
@@ -47,12 +49,26 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
+5. **Bargains.** Finds records in shops near you that cost well below what they go for on Discogs,
+   for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, then checks the prices
+   of the records most wanted on Discogs (from its wantlist counts), most promising first, 120 at a time
+   (about 2 minutes). Tap the tag button on a shop's page for bargains in just that shop.
+   - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
+     same condition usually sells for on Discogs, and by at least half the postage. A worn copy is only a
+     bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
+     **seller settings** are filled in (discogs.com → Settings → Seller settings). Filling them in doesn't
+     put anything up for sale.
+   - **Cheapest on Discogs** (without the price guide): copies in VG+ or better that are cheaper than every
+     other copy for sale on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy,
+     so without the guide the app can't say how much cheaper.
+   Prices are saved for a day, so going back is instant and the next hunt carries on where the last stopped.
+
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app
 only fetches what's been listed since your last visit.
 
 ## First-time setup (about 2 minutes)
 
-1. **Connect Spotify.** The app reads your playlists, and plays a song on your Spotify app when you tap a cover. Spotify lets apps read the songs in playlists
+1. **Connect Spotify.** The app reads your playlists, and plays full songs on your Spotify app. Spotify lets apps read the songs in playlists
    you made or collaborate on, but not ones you only follow (it answers "Forbidden"). To include a
    playlist you follow, save a copy as your own: on your phone, open it in Spotify, tap **⋯** →
    **Add to other playlist** → **New playlist**. Settings lists the playlists you follow, with these
@@ -72,16 +88,17 @@ only fetches what's been listed since your last visit.
 - **Spotify Development Mode.** The Spotify app ("Vinyl Sync") is in Development Mode, so only the
   Spotify accounts added under *User Management* in the
   [Spotify dashboard](https://developer.spotify.com/dashboard) can sign in (up to 5).
-- **Playing songs** needs Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
-  first if the app says so (iPhones put Spotify to sleep in the background). Spotify no longer gives
-  new apps 30-second previews, so there's no way to play songs inside Crate Finder itself.
+- **Previews** come from Apple Music, because Spotify no longer gives new apps previews, and its
+  in-browser player doesn't work on phones. **Full songs** need Spotify Premium and a Spotify app that's
+  awake: on an iPhone, open Spotify first if the app says so (iPhones put Spotify to sleep in the background).
 - Discogs stock can be in the shop's storage or already sold in person. The staff card has the
   catalogue number to ask about.
 
 ## Privacy
 
 Everything runs in your browser. Your Discogs token and Spotify sign-in are stored in this browser's
-local storage and sent only to Discogs and Spotify. (The Discogs token goes in the request address,
+local storage and sent only to Discogs and Spotify. When you tap a cover, the record's artist and
+title are sent to Apple's iTunes search to find the preview. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
 and shop locations come from OpenStreetMap.
 
@@ -97,6 +114,7 @@ js/app.js             screens: map, shop card, results, my shops, settings
 js/match.js           matching Discogs listings to playlist songs (pure, tested)
 js/discogs.js         Discogs API: stock, users, rate limiting
 js/spotify.js         Spotify sign-in (PKCE) and playlists
+js/preview.js         30-second previews from Apple Music (iTunes Search API)
 js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs
 data/known-shops.json shops already linked to Discogs (so they show without an OpenStreetMap search)
 tools/                find_discogs_links.py (link a city's shops), make_icons.py

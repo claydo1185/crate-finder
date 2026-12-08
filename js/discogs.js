@@ -6,6 +6,7 @@ export const PER_PAGE = 100;
 export const MAX_PAGES = 100; // Discogs only lets apps page through another seller's newest 10,000 listings
 const FRESH_MS = 6 * 3600e3; // reuse a shop's stock for 6 hours, then add what's new
 const FULL_REFRESH_MS = 7 * 864e5; // reload everything weekly so sold records drop off
+const LISTING_VERSION = 2; // saved stock's fields. 2: wantlist counts, and the price in your Discogs currency
 
 export class DiscogsError extends Error {
   constructor(message, status = 0) {
@@ -196,11 +197,16 @@ export async function user(name, { fresh = false, signal } = {}) {
 
 function compact(l, seller) {
   const r = l.release || {};
+  const community = r.stats?.community || {};
+  const conv = l.original_price?.converted;
   return {
     id: l.id, seller,
     artist: r.artist || "", title: r.title || "", format: r.format || "", year: r.year || null,
     label: r.label || "", catno: r.catalog_number || "", thumb: r.thumbnail || "", releaseId: r.id,
     price: l.price ? { value: l.price.value, currency: l.price.currency } : null,
+    // The price in your Discogs currency, which Discogs' price guide is in.
+    mine: conv?.value != null && conv.curr_abbr !== l.price?.currency ? { value: conv.value, currency: conv.curr_abbr } : null,
+    want: community.in_wantlist ?? null, have: community.in_collection ?? null, // people who want it / have it
     condition: l.condition || "", sleeve: l.sleeve_condition || "", posted: l.posted || "",
     comments: (l.comments || "").slice(0, 160),
     uri: l.uri || `https://www.discogs.com/sell/item/${l.id}`,
@@ -227,13 +233,34 @@ async function wholeStockSort(seller, signal) {
   return ["listed", "desc"];
 }
 
+const loading = new Map(); // seller -> the load in progress
+
 /**
  * A seller's stock, newest first, streamed in batches.
  * onBatch(listings) gets each new batch (cached stock first); onProgress({loaded, total, done, cachedAt}).
+ * needWants: stock saved before listings had wantlist counts isn't good enough (Bargain Hunter).
+ * Two screens asking for the same shop at once share one download: the second waits for the first.
  */
-export async function loadInventory(seller, { onBatch = () => {}, onProgress = () => {}, signal, forceFull = false } = {}) {
+export async function loadInventory(seller, opts = {}) {
+  const key = seller.toLowerCase();
+  while (loading.has(key)) {
+    await loading.get(key).catch(() => {});
+    if (opts.signal?.aborted) throw abortError();
+  }
+  const job = loadInventoryNow(seller, opts);
+  loading.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (loading.get(key) === job) loading.delete(key);
+  }
+}
+
+async function loadInventoryNow(seller, { onBatch = () => {}, onProgress = () => {}, signal, forceFull = false, needWants = false } = {}) {
   const key = `inv:${seller.toLowerCase()}`;
-  const cached = forceFull ? null : await idb.get(key);
+  let cached = forceFull ? null : await idb.get(key);
+  // Stock saved by an older version: fine for a few hours, then read again in full to get the new fields.
+  if (cached && (cached.v || 1) < LISTING_VERSION && (needWants || Date.now() - cached.at >= FRESH_MS)) cached = null;
   const save = async (value) => {
     try {
       await idb.set(key, value);
@@ -293,7 +320,7 @@ export async function loadInventory(seller, { onBatch = () => {}, onProgress = (
   const failed = results.filter((r) => r.status === "rejected");
   const seen = new Set();
   const listings = byPage.flat().filter((l) => l && !seen.has(l.id) && seen.add(l.id));
-  const out = { at: Date.now(), fullAt: failed.length ? 0 : Date.now(), total, listings };
+  const out = { v: LISTING_VERSION, at: Date.now(), fullAt: failed.length ? 0 : Date.now(), total, listings };
   await save(out);
   onProgress({ loaded: listings.length, total, done: true, cachedAt: out.at, partial: failed.length > 0 });
   if (failed.length && failed.length === rest.length && rest.length) throw failed[0].reason;
@@ -313,6 +340,68 @@ export async function priceStats(releaseId, currency, { signal, priority = false
   const out = { at: Date.now(), lowest: low?.value != null ? { value: low.value, currency: low.currency } : null, forSale: body.num_for_sale ?? 0 };
   await idb.set(key, out).catch(() => {});
   return out;
+}
+
+// Discogs' price guide ("price suggestions"): what a copy of a release in each condition goes for,
+// from past sales, in your Discogs currency. Discogs only gives it to accounts whose seller settings
+// are filled in; without them it answers 404 "You must fill out your seller settings first."
+const GUIDE_RETRY_MS = 864e5;
+
+/** True when your account had no price guide in the last day, so don't ask for it. */
+export function guidesOff() {
+  return Date.now() - prefs.get("guideOffAt", 0) < GUIDE_RETRY_MS;
+}
+
+/** You've filled in your seller settings: ask for the guide again. */
+export function retryGuides() {
+  prefs.del("guideOffAt");
+}
+
+const freshDay = (x) => (x && Date.now() - x.at < 864e5 ? x : undefined);
+
+/** {at, byGrade: {"Mint (M)": {value, currency}, ...}} (empty when Discogs has no guide), or null without seller settings. Saved for a day. */
+export async function priceGuide(releaseId, { signal, priority = false } = {}) {
+  const key = `guide:${releaseId}`;
+  const hit = freshDay(await idb.get(key).catch(() => null));
+  if (hit) return hit;
+  if (guidesOff()) return null;
+  let body;
+  try {
+    body = await request(`/marketplace/price_suggestions/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
+  } catch (err) {
+    if (err.status === 404 && /seller settings/i.test(err.message)) {
+      prefs.set("guideOffAt", Date.now());
+      return null;
+    }
+    throw err;
+  }
+  const byGrade = {};
+  for (const [condition, v] of Object.entries(body || {})) {
+    if (v?.value > 0 && v.currency) byGrade[condition] = { value: v.value, currency: v.currency };
+  }
+  const out = { at: Date.now(), byGrade };
+  await idb.set(key, out).catch(() => {});
+  return out;
+}
+
+/**
+ * What's known about a release's market without asking Discogs: {guide} when there's a price guide,
+ * else {guide, stats} with the cheapest copy. null when it hasn't been checked (in the last day).
+ */
+export async function cachedMarket(releaseId, currency) {
+  const [guide, stats] = await Promise.all([
+    idb.get(`guide:${releaseId}`).catch(() => null), idb.get(`stats:${releaseId}:${currency}`).catch(() => null),
+  ]).then((xs) => xs.map(freshDay));
+  if (guide && Object.keys(guide.byGrade).length) return { guide };
+  if (!guide && !guidesOff()) return null; // the guide may be there now: ask for it
+  return stats ? { guide, stats } : null;
+}
+
+/** A release's market: the price guide if your account gets one, else (or when it's empty) the cheapest copy. */
+export async function market(releaseId, currency, opts = {}) {
+  const guide = await priceGuide(releaseId, opts);
+  if (guide && Object.keys(guide.byGrade).length) return { guide };
+  return { guide, stats: await priceStats(releaseId, currency, opts) };
 }
 
 export async function forgetInventory(seller) {

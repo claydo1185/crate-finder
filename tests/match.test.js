@@ -5,6 +5,7 @@ import {
   matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain, sortBy, listingSortValue, SORTS,
   FORMATS, formatKind, inFormat,
 } from "../js/match.js";
+import * as matchExports from "../js/match.js";
 
 const T = (name, artists, album, extra = {}) => ({
   name, artists, album, albumArtists: extra.albumArtists || artists, albumType: extra.type || "album",
@@ -178,4 +179,42 @@ test("formats: Discogs format strings sorted into vinyl sizes, CD, cassette and 
   assert.ok(!inFormat("CD, Album", "vinyl"));
   assert.ok(inFormat("CD, Album", "all"));
   assert.deepEqual(FORMATS.map(([k]) => k), ["all", "vinyl", "lp", "12", "10", "7", "cd", "cassette", "other"]);
+});
+
+test("previews: the song you play, by the right artist", () => {
+  const { pickPreview } = matchExports;
+  const results = [
+    { trackName: "Folsom Prison Blues", artistName: "Johnny Cash Tribute Band", collectionName: "Hits", previewUrl: "https://a/1" },
+    { trackName: "Folsom Prison Blues (Live)", artistName: "Johnny Cash", collectionName: "At Folsom Prison (Live)", previewUrl: "https://a/2", trackViewUrl: "https://music.apple.com/x" },
+    { trackName: "Ring of Fire", artistName: "Johnny Cash", collectionName: "Ring of Fire", previewUrl: "https://a/3" },
+  ];
+  const song = pickPreview(results, { song: "Folsom Prison Blues", artist: ["Johnny Cash"] });
+  assert.equal(song.url, "https://a/2");
+  assert.equal(song.link, "https://music.apple.com/x");
+  assert.equal(pickPreview(results, { song: "Hurt", artist: "Johnny Cash" }), null);
+});
+
+test("previews: a track from the record, or a single named like it", () => {
+  const { pickPreview } = matchExports;
+  const album = [
+    { trackName: "Jellybones", artistName: "The Unicorns", collectionName: "Other Album", previewUrl: "https://a/0" },
+    { trackName: "Tuff Ghost", artistName: "The Unicorns", collectionName: "Who Will Cut Our Hair When We're Gone? (Remastered)", previewUrl: "https://a/1" },
+    { trackName: "The Clap", artistName: "The Unicorns", collectionName: "Who Will Cut Our Hair When We're Gone? (Remastered)", previewUrl: "https://a/2" },
+  ];
+  assert.equal(pickPreview(album, { title: "Who Will Cut Our Hair When We're Gone?", artist: "Unicorns, The" })?.url, "https://a/1");
+  const single = [
+    { trackName: "Playbox", artistName: "Purple Disco Machine", collectionName: "Exotica", previewUrl: "https://b/1" },
+    { trackName: "Playbox", artistName: "Purple Disco Machine", collectionName: "Playbox - Single", previewUrl: "https://b/2" },
+  ];
+  assert.equal(pickPreview(single, { title: "Playbox", artist: "Purple Disco Machine" }).url, "https://b/2");
+  // Discogs' "(2)" and "*" don't get in the way; no preview URL means no preview.
+  assert.equal(pickPreview(single, { title: "Playbox", artist: "Purple Disco Machine (2)" })?.url, "https://b/2");
+  assert.equal(pickPreview([{ ...single[1], previewUrl: "" }], { title: "Playbox", artist: "Purple Disco Machine" }), null);
+});
+
+test("previews: duets and Discogs' artist spellings", () => {
+  const { pickPreview } = matchExports;
+  const r = [{ trackName: "Jackson", artistName: "Johnny Cash & June Carter", collectionName: "Carryin' On", previewUrl: "https://c/1" }];
+  assert.equal(pickPreview(r, { song: "Jackson", artist: "June Carter" })?.url, "https://c/1");
+  assert.equal(pickPreview(r, { song: "Jackson", artist: "Johnny Cash*" })?.url, "https://c/1");
 });

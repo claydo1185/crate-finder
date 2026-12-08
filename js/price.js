@@ -44,3 +44,64 @@ export function priceVerdict(price, stats, condition = "") {
   const level = diff <= postage + premium ? "fair" : "high";
   return { level, ...out, grade: premium && diff > postage ? grade : "" };
 }
+
+// ---------------------------------------------------------------------------
+// Bargain Hunter: records priced well below what they go for on Discogs, for their condition.
+
+/** "Well below": at least this much less than what a copy in the same condition goes for. */
+export const BARGAIN_SHARE = 0.3;
+/** Grades worth checking when Discogs' price guide is available (it prices every condition). */
+export const HUNT_GRADES = new Set(["M", "NM or M-", "VG+", "VG"]);
+/** Without the guide, only copies in great shape count: the cheapest copy online could be worn. */
+export const CHEAPEST_GRADES = new Set(["M", "NM or M-", "VG+"]);
+/** "Cheapest on Discogs" only means something when there are other copies to beat. */
+export const CHEAPEST_MIN_FOR_SALE = 5;
+/** Records fewer people want than this rarely sell for much, and Discogs has little to go on. */
+export const MIN_WANTS = 10;
+
+/**
+ * Which records to check first, from what the shop's stock already says (no extra requests):
+ * records lots of people want, that few people have, at a low price. 0 means don't check it.
+ * l: a listing with want/have (Discogs wantlist and collection counts). grades: HUNT_GRADES or CHEAPEST_GRADES.
+ */
+export function huntScore(l, grades = HUNT_GRADES) {
+  const p = l?.price?.value;
+  if (!l?.releaseId || !(p > 0) || !(l.want >= MIN_WANTS) || !grades.has(gradeOf(l.condition))) return 0;
+  const demand = (l.want * l.want) / Math.max(l.want, l.have || 0); // wants, less for records everyone has
+  const cost = p / (POSTAGE[l.price.currency] ?? 10); // in "postages", so currencies compare
+  return demand / Math.max(cost, 0.1);
+}
+
+/**
+ * Is this copy a bargain? market: {guide: {byGrade: {"Mint (M)": {value, currency}, ...}}, stats}.
+ * guide is Discogs' price guide (what a copy in each condition goes for, from past sales, in your
+ * Discogs currency); stats is the cheapest copy for sale now, in any condition (includes this one).
+ * Returns null, or
+ *   {kind: "below", saving, worth, grade}: at least BARGAIN_SHARE under the guide for its condition
+ *     (worth is the guide in the shop's currency), and by a worthwhile amount;
+ *   {kind: "cheapest", forSale, grade}: no guide, but cheaper than every other copy for sale, of
+ *     at least CHEAPEST_MIN_FOR_SALE, and in great condition.
+ */
+export function bargainVerdict(l, market) {
+  const p = l?.price;
+  if (p?.value == null || !market) return null;
+  const grade = gradeOf(l.condition);
+  const byGrade = market.guide?.byGrade || {};
+  const ref = byGrade[Object.keys(byGrade).find((k) => gradeOf(k) === grade)];
+  if (ref?.value > 0) {
+    // The guide is in your Discogs currency; listings say what they cost in it too.
+    const mine = p.currency === ref.currency ? p : l.mine?.currency === ref.currency ? l.mine : null;
+    if (mine?.value > 0) {
+      const worth = { value: Math.round(((ref.value * p.value) / mine.value) * 100) / 100, currency: p.currency };
+      const saving = 1 - mine.value / ref.value;
+      const enough = worth.value - p.value >= (POSTAGE[p.currency] ?? 0) / 2; // not 2 off a 6 record
+      return saving >= BARGAIN_SHARE && enough ? { kind: "below", saving, worth, grade } : null;
+    }
+  }
+  const s = market.stats;
+  const low = s?.lowest;
+  if (!low || low.currency !== p.currency) return null;
+  const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
+  return cheapest && CHEAPEST_GRADES.has(grade) && (s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE
+    ? { kind: "cheapest", forSale: s.forSale, grade } : null;
+}

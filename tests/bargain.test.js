@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bargainVerdict, huntScore, CHEAPEST_GRADES } from "../js/price.js";
+
+const aud = (value) => ({ value, currency: "AUD" });
+const gbp = (value) => ({ value, currency: "GBP" });
+const listing = (price, condition, extra = {}) => ({ releaseId: 1, price, condition, want: 100, have: 50, ...extra });
+const guide = (byGrade) => ({ guide: { byGrade } });
+const stats = (value, forSale, currency = "AUD") => ({ stats: { lowest: { value, currency }, forSale } });
+
+test("well below the price guide for its condition", () => {
+  const v = bargainVerdict(listing(aud(20), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(40), "Very Good (VG)": aud(15) }));
+  assert.equal(v.kind, "below");
+  assert.equal(Math.round(v.saving * 100), 50);
+  assert.deepEqual(v.worth, aud(40));
+});
+
+test("condition counts: the same price is no bargain for a worn copy", () => {
+  const g = guide({ "Near Mint (NM or M-)": aud(40), "Very Good (VG)": aud(22) });
+  assert.equal(bargainVerdict(listing(aud(20), "Near Mint (NM or M-)"), g).kind, "below");
+  assert.equal(bargainVerdict(listing(aud(20), "Very Good (VG)"), g), null);
+});
+
+test("not far enough below, or too little money to matter", () => {
+  assert.equal(bargainVerdict(listing(aud(32), "Mint (M)"), guide({ "Mint (M)": aud(40) })), null); // 20% off
+  assert.equal(bargainVerdict(listing(aud(3), "Mint (M)"), guide({ "Mint (M)": aud(8) })), null); // A$5 off
+});
+
+test("guide in your Discogs currency, shop in another", () => {
+  // A$20 is about £10 here; the guide says a VG+ copy goes for £20, about A$40.
+  const v = bargainVerdict(listing(aud(20), "Very Good Plus (VG+)", { mine: gbp(10) }), guide({ "Very Good Plus (VG+)": gbp(20) }));
+  assert.equal(v.kind, "below");
+  assert.deepEqual(v.worth, aud(40));
+  // Without the price in your currency there's nothing to compare.
+  assert.equal(bargainVerdict(listing(aud(20), "Very Good Plus (VG+)"), guide({ "Very Good Plus (VG+)": gbp(20) })), null);
+});
+
+test("without the guide: the cheapest of many copies, in great condition", () => {
+  assert.deepEqual(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)"), stats(19.95, 11)),
+    { kind: "cheapest", forSale: 11, grade: "VG+" });
+  assert.equal(bargainVerdict(listing(aud(19.95), "Very Good (VG)"), stats(19.95, 11)), null); // worn
+  assert.equal(bargainVerdict(listing(aud(19.95), "Mint (M)"), stats(19.95, 2)), null); // few to beat
+  assert.equal(bargainVerdict(listing(aud(29.95), "Mint (M)"), stats(16.5, 8)), null); // not cheapest
+});
+
+test("a guide that says no isn't overruled by being the cheapest", () => {
+  const m = { ...guide({ "Mint (M)": aud(25) }), ...stats(20, 30) };
+  assert.equal(bargainVerdict(listing(aud(20), "Mint (M)"), m), null);
+});
+
+test("nothing to go on", () => {
+  assert.equal(bargainVerdict(listing(aud(20), "Mint (M)"), null), null);
+  assert.equal(bargainVerdict(listing(null, "Mint (M)"), stats(20, 9)), null);
+  assert.equal(bargainVerdict(listing(aud(20), "Mint (M)"), guide({})), null);
+});
+
+test("check wanted, scarce, cheap records first", () => {
+  const scarce = huntScore(listing(aud(12), "Very Good Plus (VG+)", { want: 195, have: 36 }));
+  const common = huntScore(listing(aud(12), "Very Good Plus (VG+)", { want: 195, have: 4000 }));
+  const dear = huntScore(listing(aud(60), "Very Good Plus (VG+)", { want: 195, have: 36 }));
+  assert.ok(scarce > common && scarce > dear);
+  assert.equal(huntScore(listing(aud(12), "Very Good Plus (VG+)", { want: 3 })), 0); // hardly wanted
+  assert.equal(huntScore(listing(aud(12), "Good (G)")), 0); // worn
+  assert.equal(huntScore(listing(aud(12), "Very Good (VG)"), CHEAPEST_GRADES), 0); // only great copies without a guide
+  assert.equal(huntScore(listing(aud(12), "Mint (M)", { want: undefined })), 0); // stock saved before want counts
+});

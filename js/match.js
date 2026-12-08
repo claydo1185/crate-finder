@@ -102,7 +102,9 @@ export function buildIndex(tracks) {
       a.songs += 1;
       a.playlists.add(t.playlist);
       a.addedAt = Math.max(a.addedAt, t.addedAt || 0);
-      if (t.id && (!a.lastTrack || (t.addedAt || 0) > a.lastTrack.addedAt)) a.lastTrack = { id: t.id, name: t.name, addedAt: t.addedAt || 0 };
+      if (t.id && (!a.lastTrack || (t.addedAt || 0) > a.lastTrack.addedAt)) {
+        a.lastTrack = { id: t.id, name: t.name, artists: t.artists || [], addedAt: t.addedAt || 0 };
+      }
       artists.set(key, a);
     }
     const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
@@ -117,7 +119,7 @@ export function buildIndex(tracks) {
       recordsByKey.set(rkey, rec);
     }
     rec.tracks.push(t.name);
-    if (t.id) rec.trackList.push({ id: t.id, name: t.name, addedAt: t.addedAt || 0 }); // to play it
+    if (t.id) rec.trackList.push({ id: t.id, name: t.name, artists: t.artists || [], addedAt: t.addedAt || 0 }); // to play it
     // Singles and EPs are often named after a track. Keys map to the name to show ("You play ...").
     const tk = titleKey(t.name);
     if (!rec.titleKeys.has(tk)) rec.titleKeys.set(tk, cleanTitle(t.name));
@@ -355,4 +357,27 @@ export function parseDiscogsShop(text) {
   if (m) return decodeURIComponent(m[1]);
   if (/^[A-Za-z0-9._-]{2,}$/.test(t)) return t;
   return null;
+}
+
+/**
+ * The best Apple Music search result to play as a preview: the song (when song is given), or a
+ * track from the record (title): one from the album of that name, or one named like it, as singles
+ * are. artist: a name or a list of names. results: iTunes Search API songs
+ * {trackName, artistName, collectionName, previewUrl, trackViewUrl}. Ties go to Apple's order.
+ * Returns {url, name, artist, link} or null when nothing fits.
+ */
+export function pickPreview(results, { song = "", title = "", artist = "" }) {
+  const wanted = [].concat(artist).flatMap(artistParts).map(normalize).filter(Boolean);
+  // Whole names (or one of the names in "A & B"), so a tribute band isn't the artist.
+  const artistFits = (name) => artistParts(name).map(normalize).some((n) => wanted.some((a) => similarityNorm(a, n) >= 0.85));
+  const fit = (a, b) => Math.max(similarityNorm(titleKey(a), titleKey(b)), similarityNorm(looseKey(a), looseKey(b)));
+  let best = null;
+  let bestScore = 0;
+  for (const r of results || []) {
+    if (!r?.previewUrl || !artistFits(r.artistName)) continue;
+    const score = song ? fit(song, r.trackName) : Math.max(fit(title, r.collectionName), fit(title, r.trackName) - 0.05);
+    if (score > bestScore + 1e-9) [best, bestScore] = [r, score];
+  }
+  if (!best || bestScore < 0.8) return null;
+  return { url: best.previewUrl, name: best.trackName, artist: best.artistName, link: best.trackViewUrl || "" };
 }

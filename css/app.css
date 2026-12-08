@@ -447,6 +447,19 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 }
 .item .cover.playing { box-shadow: inset 0 0 0 2px var(--ok); }
 .item .cover.playing .pi { background: var(--ok); }
+/* A preview playing: a bar along the bottom of the cover fills over its 30 seconds. */
+.item .cover.preview::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: calc(var(--played, 0) * 100%);
+  background: var(--ok);
+  transition: width 0.25s linear;
+}
+.item .cover.loading .pi { animation: pulse 0.9s ease-in-out infinite alternate; }
+@keyframes pulse { from { opacity: 1; } to { opacity: 0.35; } }
 .dialog .play-btn { margin-bottom: 8px; }
 .item .info { min-width: 0; display: flex; flex-direction: column; }
 .item .t { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -497,6 +510,14 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .deal.good, .item .p .deal.good { color: var(--ok); }
 .deal.high, .item .p .deal.high { color: var(--accent); }
 .item .p .deal { font-size: 0.72rem; font-weight: 650; }
+
+/* ---------------- bargains ---------------- */
+.icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#bz-head .wide { margin-bottom: 8px; }
+#bz-status { white-space: normal; }
+#bz-tip .tip { margin: 0 0 12px; }
+.tip-links { display: block; margin-top: 6px; }
+.results .sub { margin: -6px 0 8px; }
 
 /* ---------------- listing card for staff ---------------- */
 .modal {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://api.discogs.com https://api.spotify.com https://accounts.spotify.com https://overpass-api.de https://maps.mail.ru; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://api.discogs.com https://api.spotify.com https://accounts.spotify.com https://overpass-api.de https://maps.mail.ru https://itunes.apple.com; media-src 'self' data: https://*.itunes.apple.com https://*.apple.com; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Crate Finder</title>
   <meta name="description" content="Find the records from your Spotify playlists in the record shop you're standing in.">
@@ -36,6 +36,7 @@
 
     <section id="view-results" class="view page" hidden></section>
     <section id="view-shops" class="view page" hidden></section>
+    <section id="view-bargains" class="view page" hidden></section>
     <section id="view-settings" class="view page" hidden></section>
     <section id="view-setup" class="view page" hidden></section>
   </main>
@@ -48,6 +49,10 @@
     <a href="#/shops" data-tab="shops">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5"/></svg>
       <span>My shops</span>
+    </a>
+    <a href="#/bargains" data-tab="bargains">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.3V4.5a1 1 0 0 1 1-1h7.8l8.2 8.2a1 1 0 0 1 0 1.4l-7.4 7.4a1 1 0 0 1-1.4 0z"/><circle cx="8.2" cy="8.2" r="1.7"/></svg>
+      <span>Bargains</span>
     </a>
     <a href="#/settings" data-tab="settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>

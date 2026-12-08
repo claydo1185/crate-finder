@@ -2,11 +2,14 @@
 import * as sp from "./spotify.js";
 import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
+import * as pv from "./preview.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
   FORMATS, formatKind, inFormat, cleanTitle,
 } from "./match.js";
-import { priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES } from "./price.js";
+import {
+  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, HUNT_GRADES, CHEAPEST_GRADES,
+} from "./price.js";
 import { prefs, idb } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -80,6 +83,8 @@ function price(p) {
   }
 }
 
+const TAG_ICON = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.3V4.5a1 1 0 0 1 1-1h7.8l8.2 8.2a1 1 0 0 1 0 1.4l-7.4 7.4a1 1 0 0 1-1.4 0z"/><circle cx="8.2" cy="8.2" r="1.7"/></svg>');
+
 /** "Very Good Plus (VG+)" -> "VG+" */
 function grade(c) {
   const m = /\(([^)]+)\)/.exec(c || "");
@@ -146,7 +151,7 @@ async function getIndex(onProgress = () => {}) {
 // ---------------------------------------------------------------------------
 // Router
 
-const views = ["map", "results", "shops", "settings", "setup"];
+const views = ["map", "results", "shops", "bargains", "settings", "setup"];
 let route = { name: "map", arg: "" };
 
 /** On an iPhone or iPad, in Safari rather than opened from the Home Screen. */
@@ -166,8 +171,13 @@ function parseRoute() {
 }
 
 async function onRoute() {
+  const was = route;
   route = parseRoute();
   if (!views.includes(route.name)) route = { name: "map", arg: "" };
+  if (nowPlaying.via && nowPlaying.via !== "spotify" && (route.name !== was.name || route.arg !== was.arg)) {
+    pv.stop();
+    nowPlaying = { key: "", via: "" };
+  }
   if (!ready() && !["settings", "setup"].includes(route.name)) route = { name: "setup", arg: "" };
   for (const v of views) $(`#view-${v}`).hidden = v !== route.name;
   $("#tabs").hidden = route.name === "setup";
@@ -176,9 +186,11 @@ async function onRoute() {
   }
   if (route.name !== "map") closeSheet();
   if (route.name !== "shops") stopShopCheck();
+  if (route.name !== "bargains") stopHunt();
   if (route.name === "map") showMap();
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
+  if (route.name === "bargains") renderBargains();
   if (route.name === "settings") renderAccounts($("#view-settings"), false);
   if (route.name === "setup") renderAccounts($("#view-setup"), true);
 }
@@ -218,10 +230,10 @@ async function renderAccounts(el, setup) {
       <h2><span class="step ${spotifyOk ? "ok" : ""}">1</span> Spotify</h2>
       ${spotifyOk
         ? html`<p>Connected${who ? html` as <b>${who}</b>` : ""}.</p>
-          ${!setup && !sp.canPlay() ? html`<p class="muted small">To play a record's song by tapping its cover without leaving
+          ${!setup && !sp.canPlay() ? html`<p class="muted small">To play full songs on your Spotify app without leaving
             Crate Finder (Spotify Premium), <button class="link" data-act="sp-in" type="button">reconnect Spotify</button>.</p>` : ""}
           ${setup ? "" : html`<button class="link" data-act="sp-out" type="button">Disconnect Spotify</button>`}`
-        : html`<p>So the app can read your playlists, and play a record's song on your Spotify app when you tap its cover. Nothing is changed in your Spotify.</p>
+        : html`<p>So the app can read your playlists, and play full songs on your Spotify app. Nothing is changed in your Spotify.</p>
           <button class="primary" data-act="sp-in" type="button">Connect Spotify</button>`}
     </section>
 
@@ -756,34 +768,101 @@ async function checkPrices(r) {
   scheduleRender(r);
 }
 
-/**
- * Tap a cover: play that record's song on your Spotify app, without leaving Crate Finder (needs
- * Premium, and permission from a Spotify sign-in since this feature). Otherwise open it in Spotify.
- * Tap the same cover again to pause.
- */
-async function playListing(r, key) {
-  const target = r.playTargets?.get(key);
-  if (!target) return;
-  if (r.playing === key) {
-    r.playing = "";
-    renderResults(r, true);
-    sp.pause().catch(() => {});
-    return;
-  }
-  const link = {
+// ---------------------------------------------------------------------------
+// Playing: tap a cover for a 30-second preview from Apple Music, inside Crate Finder. The staff
+// card has the full song on Spotify (on your Spotify app, with Premium; else it opens Spotify).
+//
+// A play target says what to play for a row: {song, songArtists, id, name} for the song on your
+// playlists (id: its Spotify track), {title, artist} for the record, and fallback: a song by the
+// artist from your playlists ({id, name, artists}).
+
+let nowPlaying = { key: "", via: "" }; // via: "loading" | "preview" | "spotify"
+
+function setPlaying(key, via) {
+  nowPlaying = { key, via };
+  if (route.name === "results" && run) renderResults(run, true);
+  if (route.name === "bargains") drawBargains(true);
+}
+
+function stopPlaying() {
+  if (nowPlaying.via === "spotify") sp.pause().catch(() => {});
+  else pv.stop();
+  setPlaying("", "");
+}
+
+pv.listen({
+  onStop: (failed) => {
+    if (nowPlaying.via !== "preview") return;
+    setPlaying("", "");
+    if (failed) toast("The preview stopped. Check your connection.");
+  },
+  onProgress: (share) => {
+    const cover = document.querySelector(`.cover[data-play="${CSS.escape(nowPlaying.key)}"]`);
+    cover?.style.setProperty("--played", share.toFixed(3));
+  },
+});
+
+function spotifyLink(target) {
+  return {
     href: target.id ? `https://open.spotify.com/track/${encodeURIComponent(target.id)}`
       : `https://open.spotify.com/search/${encodeURIComponent(`${target.artist} ${target.title}`)}`,
     label: "Open in Spotify",
   };
+}
+
+/** Tap a cover: play (or stop) a preview of the record's song. */
+async function tapCover(key, target) {
+  if (!target) return;
+  if (nowPlaying.key === key) {
+    stopPlaying();
+    return;
+  }
+  pv.unlock(); // now, while it's still the tap: phones only let a tap start sound
+  if (nowPlaying.via === "spotify") sp.pause().catch(() => {});
+  setPlaying(key, "loading");
+  try {
+    let found = null;
+    if (target.song) found = await pv.findPreview({ song: target.song, artist: target.songArtists?.length ? target.songArtists : target.artist });
+    if (!found && target.title) found = await pv.findPreview({ title: target.title, artist: target.artist });
+    if (!found && target.fallback?.name) {
+      found = await pv.findPreview({ song: target.fallback.name, artist: target.fallback.artists?.length ? target.fallback.artists : target.artist });
+    }
+    if (nowPlaying.key !== key) return; // you tapped something else meanwhile
+    if (!found) {
+      setPlaying("", "");
+      toast("Apple Music has no preview of this one.", 6000, spotifyLink(target));
+      return;
+    }
+    await pv.play(found.url);
+    if (nowPlaying.key !== key) return;
+    setPlaying(key, "preview");
+    const other = target.song && normalize(cleanTitle(found.name)) !== normalize(cleanTitle(target.song)) || !target.song && target.fallback && !target.title;
+    toast(`Preview: “${found.name}”${other ? ` by ${found.artist}` : ""}`, 3500, found.link ? { href: found.link, label: "Apple Music" } : null);
+  } catch (err) {
+    if (nowPlaying.key !== key) return;
+    setPlaying("", "");
+    if (err.name === "AbortError") return; // another tap took over
+    toast(err.name === "NotAllowedError" ? "Tap the cover again to play the preview." : err.message || "Couldn't play the preview.", 6000, spotifyLink(target));
+  }
+}
+
+/**
+ * The card's "Full song on Spotify": play it on your Spotify app, without leaving Crate Finder
+ * (needs Premium, and permission from a Spotify sign-in since this feature). Otherwise open it in Spotify.
+ */
+async function playOnSpotify(key, target) {
+  if (!target) return;
+  const link = spotifyLink(target);
   // Phones only let a tap open another app straight away, before the app waits for anything.
-  if (!sp.canPlay() || prefs.get("spotifyNoPremium")) {
+  if (!sp.isSignedIn() || !sp.canPlay() || prefs.get("spotifyNoPremium")) {
     window.open(link.href, "_blank", "noopener");
-    if (!sp.canPlay() && !prefs.get("playTipShown")) {
+    if (sp.isSignedIn() && !sp.canPlay() && !prefs.get("playTipShown")) {
       prefs.set("playTipShown", true);
-      toast("To play songs without leaving Crate Finder, reconnect Spotify in Settings.", 6000);
+      toast("To play full songs without leaving Crate Finder, reconnect Spotify in Settings.", 6000);
     }
     return;
   }
+  if (nowPlaying.via !== "spotify") pv.stop();
   try {
     let what = target.id ? { uris: [`spotify:track:${target.id}`] } : null;
     let label = target.name || target.title;
@@ -797,16 +876,15 @@ async function playListing(r, key) {
       return;
     }
     if (await sp.play(what)) {
-      r.playing = key;
-      renderResults(r, true);
-      toast(`Playing “${label}”`);
+      setPlaying(key, "spotify");
+      toast(`Playing “${label}” on Spotify. Tap the cover to pause.`);
     } else {
-      toast("Open Spotify on this phone first, then tap the cover again.", 6000, link);
+      toast("Open Spotify on this phone first, then tap the button again.", 6000, link);
     }
   } catch (err) {
     if (err.reason === "PREMIUM_REQUIRED") {
       prefs.set("spotifyNoPremium", true);
-      toast("Playing from Crate Finder needs Spotify Premium.", 6000, link);
+      toast("Playing full songs from Crate Finder needs Spotify Premium.", 6000, link);
     } else if (err.needsLogin) {
       handleError(err);
     } else {
@@ -876,6 +954,23 @@ function inFilter(playlists, filter) {
   return filter === "all" || playlists.has(filter);
 }
 
+/** The formats (and vinyl sizes) these listings come in. */
+function formatsPresent(listings) {
+  const present = new Set();
+  for (const l of listings) {
+    const { kind, size } = formatKind(l.format);
+    present.add(kind);
+    if (size) present.add(size);
+  }
+  return present;
+}
+
+/** The format menu's choices: the formats present, vinyl sizes only when there's a choice, and the current one. */
+function formatChoices(present, format) {
+  const sizes = ["lp", "12", "10", "7"].filter((k) => present.has(k));
+  return FORMATS.filter(([k]) => k === "all" || k === format || (sizes.includes(k) ? sizes.length > 1 : present.has(k)));
+}
+
 /** Current sort: {by, desc}. */
 function currentSort() {
   const saved = prefs.get("sort", null);
@@ -915,14 +1010,15 @@ function groupCopies(listings, keyOf = (l) => l) {
   return [...groups.values()];
 }
 
-function listingRow(l, extra = "", copies = [], deal = "", playing = false) {
+function listingRow(l, extra = "", copies = [], deal = "") {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
   const key = `${l.seller}:${l.id}`;
+  const state = nowPlaying.key === key ? nowPlaying.via : "";
   return html`<div class="item">
-    <button class="cover ${playing ? "playing" : ""}" type="button" data-play="${key}"
-      aria-label="${playing ? "Pause" : "Play"} ${l.title} on Spotify">
+    <button class="cover ${state ? `playing ${state}` : ""}" type="button" data-play="${key}"
+      aria-label="${state ? `Stop ${l.title}` : `Play a preview of ${l.title}`}">
       ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
-      <span class="pi" aria-hidden="true">${playing ? "❚❚" : "▶"}</span>
+      <span class="pi" aria-hidden="true">${state === "loading" ? "…" : state ? "■" : "▶"}</span>
     </button>
     <button class="main" type="button" data-listing="${key}">
       <span class="info">
@@ -962,16 +1058,9 @@ function renderResults(r, force = false) {
     records: everything.records.filter((m) => fits(m.listing)),
     artists: everything.artists.map((g) => ({ ...g, listings: g.listings.filter(fits) })).filter((g) => g.listings.length),
   };
-  // The menu offers the formats this shop's matches come in (vinyl sizes only when there's a choice).
-  const present = new Set();
-  for (const l of [...everything.records.map((m) => m.listing), ...everything.artists.flatMap((g) => g.listings)]) {
-    const { kind, size } = formatKind(l.format);
-    present.add(kind);
-    if (size) present.add(size);
-  }
-  const sizes = ["lp", "12", "10", "7"].filter((k) => present.has(k));
-  const formatOptions = FORMATS.filter(([k]) => k === "all" || k === format
-    || (sizes.includes(k) ? sizes.length > 1 : present.has(k)));
+  // The menu offers the formats this shop's matches come in.
+  const formatOptions = formatChoices(
+    formatsPresent([...everything.records.map((m) => m.listing), ...everything.artists.flatMap((g) => g.listings)]), format);
   const formatLabel = FORMATS.find(([k]) => k === format)[1];
 
   // Playlist chips. The number is how many records from that playlist the shop has: the same count
@@ -1019,8 +1108,7 @@ function renderResults(r, force = false) {
   const { by, desc } = currentSort();
   r.copies = new Map();
   r.releases = new Map();
-  r.playTargets = new Map(); // row -> {id, name} (your song) or {title, artist, fallback} (find it on Spotify)
-  const playing = (l) => r.playing === `${l.seller}:${l.id}`;
+  r.playTargets = new Map(); // row -> what to play (see tapCover)
   const remember = (copies) => {
     const sorted = [...copies].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
     r.copies.set(`${sorted[0].seller}:${sorted[0].id}`, sorted);
@@ -1042,10 +1130,11 @@ function renderResults(r, force = false) {
       ? `${m.sure ? "♫ Added" : "Other version · added"} ${shortDate(m.record.addedAt)}: `
       : m.sure ? "♫ You play " : "Another version of ";
     const song = songFor(m);
-    r.playTargets.set(`${copies[0].seller}:${copies[0].id}`, song
-      ? { id: song.id, name: song.name }
-      : { title: copies[0].title, artist: copies[0].artist, fallback: null });
-    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]), playing(copies[0]));
+    r.playTargets.set(`${copies[0].seller}:${copies[0].id}`, {
+      ...(song ? { id: song.id, name: song.name, song: song.name, songArtists: song.artists || [] } : {}),
+      title: copies[0].title, artist: copies[0].artist, fallback: null,
+    });
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]));
   });
 
   const groupRows = artists.map((g) => ({ g, rows: sortRows(groupCopies(g.listings).map(remember)) }));
@@ -1060,7 +1149,7 @@ function renderResults(r, force = false) {
     const more = rows.length - shown.length;
     return html`<div class="group">
       <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}${added}</span></div>
-      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), playing(copies[0])))}
+      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
   });
@@ -1072,6 +1161,7 @@ function renderResults(r, force = false) {
     <header class="results-head">
       <a class="back" href="#/map" aria-label="Back to map">‹</a>
       <div class="titles"><h1>${r.shop.name}</h1><p class="muted small">${sellerInfo}</p></div>
+      <a class="icon" href="#/bargains/${encodeURIComponent(r.shop.key)}" aria-label="Bargains in this shop" title="Bargains in this shop">${TAG_ICON}</a>
       <button class="icon" data-act="reload" type="button" aria-label="Reload all stock" title="Reload all stock" ${t.done ? "" : html`disabled`}>↻</button>
     </header>`;
   const statusBar = html`
@@ -1209,7 +1299,7 @@ function expandGroup(r, key) {
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
   if (!rows || !btn) return;
   const div = document.createElement("div");
-  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), r.playing === `${copies[0].seller}:${copies[0].id}`))}`);
+  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -1230,7 +1320,7 @@ $("#view-results").addEventListener("click", (e) => {
   }
   const cover = e.target.closest("[data-play]");
   if (cover) {
-    playListing(r, cover.dataset.play);
+    tapCover(cover.dataset.play, r.playTargets?.get(cover.dataset.play));
     return;
   }
   const item = e.target.closest("[data-listing]");
@@ -1266,9 +1356,17 @@ $("#view-results").addEventListener("change", (e) => {
   renderResults(run, true);
 });
 
-/** Big, clear card you can show to the shop staff. */
-function showListing(l, r, copies = []) {
+/**
+ * Big, clear card you can show to the shop staff. r: the shop's results, or from other screens
+ * {users: [], shopName}. online: what Discogs says about the price, when the caller already knows.
+ */
+let cardTarget = null; // {key, target}: what the open card's Spotify button plays
+
+function showListing(l, r, copies = [], online = null) {
   if (!l) return;
+  const key = `${l.seller}:${l.id}`;
+  const target = r.playTargets?.get(key) || r.target || null;
+  cardTarget = target ? { key, target } : null;
   const modal = $("#modal");
   const notes = l.comments ? html`<p class="notes">“${l.comments}”</p>` : "";
   const others = copies.length > 1 ? html`<h3>${copies.length} copies in this shop</h3>
@@ -1287,16 +1385,18 @@ function showListing(l, r, copies = []) {
       <dt>Format</dt><dd>${l.format}${l.year ? ` · ${l.year}` : ""}</dd>
       <dt>Condition</dt><dd>Record ${grade(l.condition)}${l.sleeve ? ` · Sleeve ${grade(l.sleeve)}` : ""}</dd>
       <dt>Price</dt><dd class="big">${price(l.price)}</dd>
-      ${l.releaseId && l.price ? html`<dt>Online</dt><dd id="deal" data-for="${l.seller}:${l.id}">${dealText(l, r.prices.get(l.releaseId))}</dd>` : ""}
+      ${online ? html`<dt>Online</dt><dd>${online}</dd>`
+        : l.releaseId && l.price && r.prices ? html`<dt>Online</dt><dd id="deal" data-for="${l.seller}:${l.id}">${dealText(l, r.prices.get(l.releaseId))}</dd>` : ""}
+      ${r.shopName ? html`<dt>Shop</dt><dd>${r.shopName}</dd>` : ""}
       <dt>Discogs item</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${l.seller}` : ""}</dd>
     </dl>
     ${notes}
     ${others}
-    ${r.playTargets?.has(`${l.seller}:${l.id}`) ? html`<button type="button" class="wide play-btn" data-play="${l.seller}:${l.id}">▶ Play on Spotify</button>` : ""}
+    ${target ? html`<button type="button" class="wide play-btn" data-spotify="${key}">▶ Full song on Spotify</button>` : ""}
     <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
   </div>`);
   modal.hidden = false;
-  if (l.releaseId && l.price && !r.prices.has(l.releaseId)) {
+  if (!online && r.prices && l.releaseId && l.price && !r.prices.has(l.releaseId)) {
     dg.priceStats(l.releaseId, l.price.currency, { signal: r.ctrl.signal, priority: true })
       .then((stats) => stats, (err) => (err.name === "AbortError" ? undefined : null))
       .then((stats) => {
@@ -1310,8 +1410,7 @@ function showListing(l, r, copies = []) {
 }
 
 $("#modal").addEventListener("click", (e) => {
-  const play = e.target.closest("[data-play]");
-  if (play && run) playListing(run, play.dataset.play);
+  if (e.target.closest("[data-spotify]") && cardTarget) playOnSpotify(cardTarget.key, cardTarget.target);
   if (e.target.id === "modal" || e.target.closest("[data-act=close]")) $("#modal").hidden = true;
 });
 document.addEventListener("keydown", (e) => {
@@ -1517,6 +1616,332 @@ $("#view-shops").addEventListener("click", (e) => {
     stopShopCheck();
     drawMyShops();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Bargains: records in shops near you that cost well below what they go for on Discogs, for their
+// condition. Discogs' price guide says what a copy in each condition sells for. Accounts without it
+// (no seller settings) get the next best thing: great copies that are the cheapest for sale anywhere.
+
+const HUNT_BATCH = 120; // price checks per hunt: about 2 minutes at Discogs' pace
+const MARKETS_READ = 3000; // saved price checks to look up when the screen opens
+const SELLER_SETTINGS = "https://www.discogs.com/settings/seller";
+const bz = { scope: "", shops: [], pool: [], missing: [], present: new Set(), groups: [], market: new Map(), byKey: new Map(), head: "", list: "" };
+let hunt = null; // while hunting: {ctrl, scope, phase: "stock" | "prices", i, n, pct, shop}
+const huntFailed = new Map(); // shop key -> why its stock couldn't be read
+let bzRetry = 0;
+
+/** The shops a hunt covers: the one you came from, or all shops near you. */
+function bargainShops(scope) {
+  if (!scope) return nearShops();
+  const s = shops.get(scope);
+  return s && shops.isLinked(s) ? [s] : [];
+}
+
+/** The saved stock of the shops in scope, with wantlist counts (older saved stock doesn't count). No requests. */
+async function loadPool() {
+  const list = bargainShops(bz.scope);
+  const pool = [];
+  const missing = [];
+  for (const shop of list) {
+    const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
+    const good = invs.filter((inv) => inv?.listings && (inv.v || 1) >= 2);
+    if (good.length < invs.length) missing.push(shop);
+    for (const inv of good) for (const l of inv.listings) pool.push({ l, shop });
+  }
+  Object.assign(bz, { shops: list, pool, missing });
+  bz.present = formatsPresent(pool.filter(({ l }) => huntScore(l)).map(({ l }) => l));
+}
+
+/** Records worth a price check, most promising first, one per release and currency: [{k, id, cur, items, score}]. */
+function rankPool() {
+  const format = currentFormat();
+  const grades = dg.guidesOff() ? CHEAPEST_GRADES : HUNT_GRADES;
+  const groups = new Map();
+  for (const item of bz.pool) {
+    const { l } = item;
+    if (!inFormat(l.format, format)) continue;
+    const score = huntScore(l, grades);
+    if (!score) continue;
+    const k = `${l.releaseId}:${l.price.currency}`;
+    let g = groups.get(k);
+    if (!g) groups.set(k, (g = { k, id: l.releaseId, cur: l.price.currency, items: [], score: 0 }));
+    g.items.push(item);
+    g.score = Math.max(g.score, score);
+  }
+  return [...groups.values()].sort((a, b) => b.score - a.score);
+}
+
+/** Rank the records again and look up the prices already checked (saved for a day). */
+async function refreshBargains() {
+  bz.groups = rankPool();
+  const todo = bz.groups.slice(0, MARKETS_READ).filter((g) => !bz.market.has(g.k));
+  for (let i = 0; i < todo.length; i += 200) {
+    await Promise.all(todo.slice(i, i + 200).map(async (g) => bz.market.set(g.k, await dg.cachedMarket(g.id, g.cur))));
+  }
+  drawBargains(true);
+}
+
+async function renderBargains() {
+  await shops.load();
+  const scope = route.arg && shops.get(route.arg) ? route.arg : "";
+  if (hunt && hunt.scope !== scope) stopHunt();
+  bz.scope = scope;
+  bz.head = bz.list = "";
+  for (const [k, m] of bz.market) if (!m) bz.market.delete(k); // prices checked elsewhere since
+  render($("#view-bargains"), html`
+    <header class="page-head"><h1>Bargains</h1><div id="bz-scope"></div></header>
+    <div id="bz-head"></div>
+    <p id="bz-status" class="status muted small"></p>
+    <div id="bz-tip"></div>
+    <div id="bz-list"></div>`);
+  drawBargains(true);
+  await loadPool();
+  await refreshBargains();
+}
+
+/** What's been found among the records checked so far. */
+function bargainsFound() {
+  const below = [];
+  const cheapest = [];
+  let checked = 0;
+  for (const g of bz.groups) {
+    const m = bz.market.get(g.k);
+    if (!m) continue;
+    checked += 1;
+    for (const item of g.items) {
+      const v = bargainVerdict(item.l, m);
+      if (v) (v.kind === "below" ? below : cheapest).push({ ...item, v });
+    }
+  }
+  below.sort((a, b) => b.v.saving - a.v.saving);
+  cheapest.sort((a, b) => b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l));
+  return { below, cheapest, checked };
+}
+
+const about = (p) => price({ value: p.value >= 20 ? Math.round(p.value) : p.value, currency: p.currency });
+
+function bargainRow(item, showShop) {
+  const { l, shop, v } = item;
+  const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
+  const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
+  const why = v.kind === "below"
+    ? html`<span class="why">Usually ${about(v.worth)}${where}</span>`
+    : html`<span class="why">Cheapest of ${num(v.forSale)} on Discogs${where}</span>`;
+  const tag = html`<small class="deal good">${v.kind === "below" ? `${Math.round(v.saving * 100)}% less` : "cheapest"}</small>`;
+  return listingRow(l, why, [], tag);
+}
+
+/** The bargain in words, for the staff card. */
+function bargainText({ l, v }) {
+  const name = GRADE_NAMES[v.grade] || v.grade;
+  if (v.kind === "below") {
+    return html`<b class="deal good">Bargain</b> · a ${name} copy usually goes for about ${about(v.worth)} on Discogs
+      (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.`;
+  }
+  return html`<b class="deal good">Cheapest on Discogs</b> · cheaper than the other ${num(v.forSale - 1)} copies for sale there,
+    in any condition, and this one's ${name}. Discogs doesn't tell apps what the others cost.`;
+}
+
+/** Draw Bargains from what's known. The list waits while your finger is on the screen. force: redraw now. */
+function drawBargains(force = false) {
+  const el = $("#view-bargains");
+  if (el.hidden || !$("#bz-list", el)) return;
+  const h = hunt && hunt.scope === bz.scope ? hunt : null;
+  const shop = bz.scope ? shops.get(bz.scope) : null;
+  const { below, cheapest, checked } = bargainsFound();
+  const unchecked = bz.groups.length - checked;
+  const format = currentFormat();
+  const guideOff = dg.guidesOff();
+
+  render($("#bz-scope", el), shop
+    ? html`<p class="muted">Records at <b>${shop.name}</b> that cost well below what they go for on Discogs, for their condition.
+      <a href="#/bargains">All shops near you</a></p>`
+    : html`<p class="muted">Records in shops ${here ? "near you" : "you've linked"} that cost well below what they go for on Discogs, for their condition.</p>`);
+
+  const label = !checked ? "Hunt for bargains" : unchecked ? `Check ${num(Math.min(HUNT_BATCH, unchecked))} more records` : "Look for new stock";
+  const head = html`
+    ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
+      : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
+    ${bz.present.size > 1 ? html`<div class="sortbar">
+      <label for="bz-format" class="muted small">Format</label>
+      <select id="bz-format" data-format class="${format !== "all" ? "on" : ""}">${formatChoices(bz.present, format).map(([k, name]) =>
+        html`<option value="${k}" ${k === format ? html`selected` : ""}>${name}</option>`)}</select>
+    </div>` : ""}`;
+  const headSig = fmt(head);
+  if (headSig !== bz.head) $("#bz-head", el).innerHTML = bz.head = headSig;
+
+  const found = below.length + cheapest.length;
+  const failed = bz.shops.filter((s) => huntFailed.has(s.key)).map((s) => `${s.name}: ${huntFailed.get(s.key)}`);
+  let status;
+  if (h && dg.limiter.blockedUntil > Date.now() + 1500) {
+    status = `Discogs asked for a pause · carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s…`;
+  } else if (h?.phase === "stock") {
+    status = `Reading ${h.shop?.name || "the shop"}'s stock… ${h.pct}%${h.n > 1 ? ` · shop ${h.i + 1} of ${h.n}` : ""}. Keep this screen open.`;
+  } else if (h) {
+    status = `Checking prices ${num(h.i)} of ${num(h.n)} · ${plural(found, "bargain")} so far. Keep this screen open.`;
+  } else if (!bz.shops.length) {
+    status = bz.scope ? "This shop isn't linked to Discogs." : "No shops yet. Tap a shop on the map to link it.";
+  } else if (!bz.pool.length) {
+    status = `Crate Finder reads the stock of ${bz.shops.length === 1 ? "the shop" : plural(bz.shops.length, "shop")}, then checks the prices
+      of the records most wanted on Discogs (about 2 minutes for each ${HUNT_BATCH}).`;
+  } else {
+    const read = bz.shops.length - bz.missing.length;
+    status = `Checked ${num(checked)} of ${num(bz.groups.length)} records worth a look${bz.shops.length > 1 ? ` in ${plural(read, "shop")}` : ""}, most promising first.`
+      + (bz.missing.length && read ? ` ${plural(bz.missing.length, "shop")} not read yet.` : "");
+  }
+  const statusEl = $("#bz-status", el);
+  statusEl.textContent = [status, ...failed].join(" ");
+  statusEl.hidden = !statusEl.textContent;
+
+  const tip = guideOff ? html`<div class="tip"><b>For prices by condition, fill in your Discogs seller settings.</b>
+    Discogs only shares its price guide (what copies in each condition sell for) with accounts that have seller settings.
+    Filling them in doesn't put anything up for sale. Until then, this finds great copies that are the cheapest on Discogs,
+    but can't say by how much.
+    <span class="tip-links"><a href="${SELLER_SETTINGS}" target="_blank" rel="noopener">Open seller settings</a> ·
+    <button type="button" class="link" data-act="guide-retry">I've filled them in</button></span></div>` : "";
+  const tipSig = fmt(tip);
+  if ($("#bz-tip", el).dataset.sig !== tipSig) {
+    $("#bz-tip", el).innerHTML = tipSig;
+    $("#bz-tip", el).dataset.sig = tipSig;
+  }
+
+  bz.byKey = new Map([...below, ...cheapest].map((item) => [`${item.l.seller}:${item.l.id}`, item]));
+  bz.playTargets = new Map([...bz.byKey].map(([k, { l }]) => [k, { title: l.title, artist: l.artist }]));
+  const showShop = bz.shops.length > 1;
+  const list = html`
+    ${below.length ? html`<section class="results">
+      <h2>Well below the going rate <span class="count">${below.length}</span></h2>
+      ${below.slice(0, 100).map((item) => bargainRow(item, showShop))}
+    </section>` : ""}
+    ${cheapest.length ? html`<section class="results">
+      <h2>Cheapest on Discogs <span class="count">${cheapest.length}</span></h2>
+      <p class="muted small sub">In VG+ condition or better, and cheaper than every other copy for sale on Discogs, worn ones too.</p>
+      ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop))}
+    </section>` : ""}
+    ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting…</p>`
+      : checked ? html`<p class="empty">No bargains among the records checked so far.</p>` : ""}`;
+  const listSig = fmt(list);
+  if (listSig !== bz.list) {
+    if (!force && busy()) {
+      bzRetry ||= setTimeout(() => { bzRetry = 0; drawBargains(); }, 750);
+      return;
+    }
+    $("#bz-list", el).innerHTML = bz.list = listSig;
+  }
+}
+
+/**
+ * Hunt: read the stock of every shop in scope (saved stock is reused), then check the prices of the
+ * most promising records not checked yet, HUNT_BATCH at a time.
+ */
+async function startHunt() {
+  if (hunt) return;
+  const h = { ctrl: new AbortController(), scope: bz.scope, phase: "stock", i: 0, n: 0, pct: 0, shop: null };
+  hunt = h;
+  const signal = h.ctrl.signal;
+  const list = bargainShops(h.scope);
+  h.n = list.length;
+  drawBargains(true);
+  try {
+    for (h.i = 0; h.i < list.length; h.i += 1) {
+      const shop = (h.shop = list[h.i]);
+      h.pct = 0;
+      drawBargains();
+      const progress = new Map();
+      try {
+        await Promise.all(shops.linksFor(shop).map((u) => dg.loadInventory(u, {
+          signal,
+          needWants: true,
+          onProgress: (p) => {
+            progress.set(u, p);
+            let loaded = 0, total = 0;
+            for (const q of progress.values()) {
+              loaded += q.loaded;
+              total += Math.min(q.total || 0, dg.MAX_PAGES * dg.PER_PAGE);
+            }
+            h.pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+            drawBargains();
+          },
+        })));
+        huntFailed.delete(shop.key);
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        if (err.status === 401) {
+          toast(err.message);
+          return;
+        }
+        huntFailed.set(shop.key, err.status === 403 ? "Discogs won't show its stock." : "couldn't read its stock.");
+      }
+    }
+    if (hunt !== h) return;
+    await loadPool();
+    await refreshBargains();
+
+    const next = () => bz.groups.find((g) => !bz.market.get(g.k));
+    const left = () => bz.groups.filter((g) => !bz.market.get(g.k)).length;
+    Object.assign(h, { phase: "prices", i: 0, n: Math.min(HUNT_BATCH, left()) });
+    drawBargains();
+    const guideOff = dg.guidesOff();
+    for (let g = next(); g && h.i < h.n && hunt === h; g = next()) {
+      try {
+        bz.market.set(g.k, await dg.market(g.id, g.cur, { signal }));
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        if (err.status === 401 || err.status === 0) {
+          toast(err.message);
+          break;
+        }
+        bz.market.set(g.k, {}); // e.g. a release Discogs removed: nothing to compare
+      }
+      h.i += 1;
+      if (dg.guidesOff() !== guideOff) { // no price guide after all: only great copies can be bargains now
+        bz.groups = rankPool();
+        h.n = Math.min(h.n, h.i + left());
+      }
+      drawBargains();
+    }
+  } finally {
+    if (hunt === h) hunt = null;
+    drawBargains(true);
+  }
+}
+
+function stopHunt() {
+  hunt?.ctrl.abort();
+  hunt = null;
+}
+
+$("#view-bargains").addEventListener("click", (e) => {
+  if (e.target.closest("[data-act=hunt]")) {
+    startHunt();
+    return;
+  }
+  if (e.target.closest("[data-act=stop-hunt]")) {
+    stopHunt();
+    drawBargains(true);
+    return;
+  }
+  if (e.target.closest("[data-act=guide-retry]")) {
+    dg.retryGuides();
+    for (const [k, m] of bz.market) if (!m?.guide?.byGrade || !Object.keys(m.guide.byGrade).length) bz.market.delete(k);
+    refreshBargains().then(() => toast("Tap the hunt button to check the prices again."));
+    return;
+  }
+  const cover = e.target.closest("[data-play]");
+  if (cover) {
+    tapCover(cover.dataset.play, bz.playTargets?.get(cover.dataset.play));
+    return;
+  }
+  const row = e.target.closest("[data-listing]");
+  const item = row && bz.byKey.get(row.dataset.listing);
+  if (item) showListing(item.l, { users: [], shopName: item.shop.name, target: bz.playTargets.get(row.dataset.listing) }, [], bargainText(item));
+});
+
+$("#view-bargains").addEventListener("change", (e) => {
+  if (!e.target.matches("[data-format]")) return;
+  prefs.set("format", e.target.value);
+  refreshBargains();
 });
 
 // ---------------------------------------------------------------------------
