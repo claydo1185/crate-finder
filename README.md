@@ -34,7 +34,10 @@ only fetches what's been listed since your last visit.
 ## First-time setup (about 2 minutes)
 
 1. **Connect Spotify.** The app only reads your playlists. Spotify lets apps read the songs in playlists
-   you made or collaborate on, but not ones you only follow.
+   you made or collaborate on, but not ones you only follow (it answers "Forbidden"). To include a
+   playlist you follow, save a copy as your own: on your phone, open it in Spotify, tap **⋯** →
+   **Add to other playlist** → **New playlist**. Settings lists the playlists you follow, with these
+   steps, and new playlists are ticked automatically.
 2. **Discogs token.** Discogs asks every user of an app like this for their own key:
    [discogs.com/settings/developers](https://www.discogs.com/settings/developers) → **Generate new token**
    → paste it into the app. It's kept only in your browser.

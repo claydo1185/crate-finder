@@ -162,6 +162,11 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .playlists img, .playlists .ph { width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: var(--chip); }
 .pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-tools { font-size: 0.9rem; }
+.followed { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.followed h3 { margin: 0 0 4px; font-size: 1rem; }
+.followed .howto { margin: 8px 0; padding-left: 20px; }
+.followed .howto li { margin: 4px 0; }
+.playlists a { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; padding: 7px 2px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
 .about { margin-top: 18px; }
 
 /* ---------------- map ---------------- */

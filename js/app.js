@@ -67,10 +67,26 @@ function grade(c) {
 
 let indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
 
+/**
+ * Playlists you've unticked. Everything else is ticked, so a new playlist (like a copy of one you
+ * follow) is included as soon as it shows up.
+ */
+function skippedIds(list) {
+  let skipped = prefs.get("skipped", null);
+  if (!skipped) {
+    const chosen = prefs.get("selected", null); // earlier versions saved the ticked ones instead
+    skipped = chosen && list.length ? list.filter((p) => p.readable && !chosen.includes(p.id)).map((p) => p.id) : [];
+    if (chosen && list.length) {
+      prefs.set("skipped", skipped);
+      prefs.del("selected");
+    }
+  }
+  return new Set(skipped);
+}
+
 function selectedPlaylists(list) {
-  const readable = list.filter((p) => p.readable && p.total > 0);
-  const chosen = prefs.get("selected", null);
-  return chosen ? readable.filter((p) => chosen.includes(p.id)) : readable;
+  const skipped = skippedIds(list);
+  return list.filter((p) => p.readable && p.total > 0 && !skipped.has(p.id));
 }
 
 async function freshPlaylists() {
@@ -150,7 +166,7 @@ async function renderAccounts(el, setup) {
   const discogsOk = !!dg.getToken();
   const who = spotifyOk ? prefs.get("spotifyMe")?.name : "";
   const list = spotifyOk ? sp.cachedPlaylists() : null;
-  const chosen = prefs.get("selected", null);
+  const skipped = list ? skippedIds(list) : new Set();
   const readable = (list || []).filter((p) => p.readable && p.total > 0);
   const others = (list || []).filter((p) => !p.readable);
 
@@ -195,13 +211,28 @@ async function renderAccounts(el, setup) {
           ${readable.length ? html`<div class="pl-tools"><button class="link" data-act="pl-all" type="button">All</button> · <button class="link" data-act="pl-none" type="button">None</button></div>
           <ul class="playlists">${readable.map((p) => html`
             <li><label>
-              <input type="checkbox" data-pl="${p.id}" ${!chosen || chosen.includes(p.id) ? html`checked` : ""}>
+              <input type="checkbox" data-pl="${p.id}" ${skipped.has(p.id) ? "" : html`checked`}>
               ${p.image ? html`<img src="${safeUrl(p.image)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
               <span class="pl-name">${p.name}</span><span class="muted">${num(p.total)}</span>
             </label></li>`)}
           </ul>` : html`<p>No playlists of your own yet.</p>`}
-          ${others.length ? html`<p class="muted small">${plural(others.length, "playlist")} you follow but don't own can't be read: Spotify only lets apps see the songs in playlists you made or collaborate on. Tip: in Spotify, add a followed playlist's songs to a playlist of your own.</p>` : ""}
-          <button class="link" data-act="pl-reload" type="button">Refresh list</button>`}
+          <button class="link" data-act="pl-reload" type="button">Refresh list</button>
+          ${others.length ? html`<div class="followed">
+            <h3>Playlists you follow</h3>
+            <p class="muted small">Spotify doesn't let apps like this one see the songs in playlists made by someone else.
+              To include one, save a copy as your own playlist, then tap <b>Refresh list</b>. The copy is ticked automatically.</p>
+            <ol class="howto small">
+              <li><b>Phone:</b> open the playlist in Spotify, tap <b>⋯</b> → <b>Add to other playlist</b> → <b>New playlist</b>.</li>
+              <li><b>Computer:</b> open the playlist, click a song, press Cmd+A (Ctrl+A on Windows), right-click → <b>Add to playlist</b> → <b>New playlist</b>.</li>
+            </ol>
+            <ul class="playlists">${others.map((p) => html`
+              <li><a href="https://open.spotify.com/playlist/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">
+                ${p.image ? html`<img src="${safeUrl(p.image)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
+                <span class="pl-name">${p.name}</span><span class="muted">Open ↗</span>
+              </a></li>`)}
+            </ul>
+            <p class="muted small">A copy doesn't change when the original does, so save it again now and then.</p>
+          </div>` : ""}`}
     </section>
 
     ${setup ? html`<button class="primary big wide" data-act="done" type="button" ${ready() ? "" : html`disabled`}>Find a record shop</button>`
@@ -233,8 +264,12 @@ function onAccountsClick(e) {
   if (act === "sp-in") sp.login();
   if (act === "sp-out") { sp.signOut(); rerender(); }
   if (act === "dg-out") { dg.setToken(""); prefs.del("discogsUser"); discogsUser = ""; rerender(); }
-  if (act === "pl-all") { prefs.del("selected"); rerender(); }
-  if (act === "pl-none") { prefs.set("selected", []); rerender(); }
+  if (act === "pl-all") { prefs.set("skipped", []); prefs.del("selected"); rerender(); }
+  if (act === "pl-none") {
+    prefs.set("skipped", (sp.cachedPlaylists() || []).filter((p) => p.readable).map((p) => p.id));
+    prefs.del("selected");
+    rerender();
+  }
   if (act === "pl-reload") { prefs.del("playlists"); rerender(); }
   if (act === "done") go("#/map");
   if (act === "clear") {
@@ -248,12 +283,10 @@ function onAccountsClick(e) {
 function onAccountsChange(e) {
   const id = e.target.dataset?.pl;
   if (!id) return;
-  const list = (sp.cachedPlaylists() || []).filter((p) => p.readable && p.total > 0);
-  const chosen = new Set(prefs.get("selected", null) ?? list.map((p) => p.id));
-  if (e.target.checked) chosen.add(id);
-  else chosen.delete(id);
-  if (chosen.size === list.length) prefs.del("selected");
-  else prefs.set("selected", [...chosen]);
+  const skipped = skippedIds(sp.cachedPlaylists() || []);
+  if (e.target.checked) skipped.delete(id);
+  else skipped.add(id);
+  prefs.set("skipped", [...skipped]);
 }
 
 async function onAccountsSubmit(e) {
