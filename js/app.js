@@ -125,6 +125,13 @@ async function getIndex(onProgress = () => {}) {
 const views = ["map", "results", "shops", "settings", "setup"];
 let route = { name: "map", arg: "" };
 
+/** On an iPhone or iPad, in Safari rather than opened from the Home Screen. */
+function iosBrowserTab() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const homeScreen = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  return ios && !homeScreen;
+}
+
 function ready() {
   return sp.isSignedIn() && !!dg.getToken();
 }
@@ -175,6 +182,11 @@ async function renderAccounts(el, setup) {
       ${setup ? html`<div class="hero"><span class="logo big" aria-hidden="true"></span>
         <h1>Crate Finder</h1><p>Walk into a record shop, tap it on the map, and see which of its records are on your Spotify playlists.</p></div>`
         : html`<h1>Settings</h1>`}
+      ${iosBrowserTab() ? html`<div class="tip">
+        <b>On iPhone, add Crate Finder to your Home Screen${setup ? " first" : ""}.</b>
+        Tap the Share button (the square with an arrow), then <b>Add to Home Screen</b>. Open it from there${setup ? " and set it up" : ""}:
+        it opens like an app and stays signed in. ${setup ? "" : "The Home Screen app keeps its own sign-ins, so you'll connect Spotify and Discogs once more there."}
+      </div>` : ""}
     </header>
 
     <section class="card-block">
@@ -339,9 +351,12 @@ function showMap() {
 }
 
 function initMap() {
+  // Start where you left the map, else where you last were, else the whole world until your
+  // location comes in.
   const saved = prefs.get("mapView");
-  map = L.map("map", { zoomControl: false, attributionControl: true })
-    .setView(saved?.center || [59.3165, 18.0745], saved?.zoom || 15);
+  const last = prefs.get("lastPosition", null);
+  map = L.map("map", { zoomControl: false, attributionControl: true, worldCopyJump: true })
+    .setView(saved?.center || (last ? [last.lat, last.lon] : [20, 10]), saved?.zoom || (last ? 15 : 2));
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',

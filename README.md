@@ -4,8 +4,10 @@ Walk into a record shop, tap it on the map, and see which of its records are on 
 
 **App:** https://claydo1185.github.io/crate-finder/
 
-It's a web app that runs in your phone's browser. Add it to your home screen: in Safari, tap Share, then
-**Add to Home Screen**.
+It's a web app, so there's nothing to download from an app store. On iPhone, open the link in Safari, tap
+Share, then **Add to Home Screen**, and set it up from the new icon. It opens full screen like an app,
+and it stays signed in. (Safari clears a site's saved data after 7 days of not opening it; Home Screen
+apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari's.)
 
 ## How it works
 
@@ -100,6 +102,12 @@ Link the record shops in a new area (south, west, north, east):
 
 ```bash
 DISCOGS_TOKEN=... python3 tools/find_discogs_links.py 51.45,-0.25,51.56,0.0 --city london,uk,"united kingdom"
+```
+
+South of the equator the area starts with a minus sign, so put `--` before it:
+
+```bash
+DISCOGS_TOKEN=... python3 tools/find_discogs_links.py --city sydney,australia,nsw -- -34.08,150.85,-33.68,151.35
 ```
 
 It saves every music shop it finds. It links a Discogs account only when the shop's website links to it,

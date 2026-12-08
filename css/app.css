@@ -127,6 +127,8 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .hero { text-align: center; padding: 18px 4px 6px; }
 .hero h1 { margin-top: 10px; font-size: 2rem; }
 .hero p { color: var(--muted); margin: 0 auto; max-width: 30em; }
+.tip { margin: 12px 0 4px; padding: 12px 14px; border-radius: var(--radius); background: var(--chip); font-size: 0.92rem; line-height: 1.4; }
+.tip b:first-child { display: block; margin-bottom: 2px; }
 .card-block {
   background: var(--card);
   border: 1px solid var(--line);

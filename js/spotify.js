@@ -73,7 +73,12 @@ export async function handleRedirect() {
   if (q.get("error")) {
     throw new Error(q.get("error") === "access_denied" ? "Spotify sign-in was cancelled." : `Spotify said: ${q.get("error")}`);
   }
-  if (!saved || saved.state !== q.get("state")) throw new Error("That Spotify sign-in didn't match. Please try again.");
+  if (!saved) {
+    // Sign-in started somewhere else, e.g. in the Home Screen app but finished in Safari (they keep
+    // separate sign-ins).
+    throw new Error("Spotify sign-in finished in a different window. Open Crate Finder where you started (on iPhone, from your Home Screen) and tap Connect Spotify again.");
+  }
+  if (saved.state !== q.get("state")) throw new Error("That Spotify sign-in didn't match. Please try again.");
   saveToken(await tokenRequest({
     grant_type: "authorization_code", code: q.get("code"), redirect_uri: redirectUri(),
     client_id: CLIENT_ID, code_verifier: saved.verifier,

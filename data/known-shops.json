@@ -6,9 +6,34 @@
    17.9,
    59.4,
    18.2
+  ],
+  [
+   -34.08,
+   150.85,
+   -33.68,
+   151.35
   ]
  ],
  "shops": [
+  {
+   "osm": "node/13619491523",
+   "name": "1989",
+   "lat": -33.964696,
+   "lon": 151.111555,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/13551049887",
+   "name": "19th Nervous Breakdown",
+   "lat": -33.882497,
+   "lon": 151.182363,
+   "website": "https://www.19thnervousbreakdown.com/",
+   "discogs": [
+    "19thNervousBreakdown"
+   ],
+   "how": "Discogs home page is the shop's website"
+  },
   {
    "osm": "node/10247546178",
    "name": "Andra Jazz",
@@ -21,11 +46,54 @@
    "how": "link on the shop's website"
   },
   {
+   "osm": "node/9676422120",
+   "name": "Anthony's Music",
+   "lat": -33.922276,
+   "lon": 150.922866,
+   "website": "https://anthonysmusic.com.au/",
+   "discogs": []
+  },
+  {
    "osm": "node/14053852115",
    "name": "Arketyp",
    "lat": 59.317259,
    "lon": 18.054835,
    "website": "https://www.arketyp.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/12042587875",
+   "name": "Australian Piano Centre",
+   "lat": -33.793878,
+   "lon": 151.196303,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/12042587970",
+   "name": "Australian Piano Warehouse",
+   "lat": -33.794149,
+   "lon": 151.196431,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/5419120291",
+   "name": "Beatdisc Records",
+   "lat": -33.816234,
+   "lon": 151.002395,
+   "website": "",
+   "discogs": [
+    "beatdisc"
+   ],
+   "how": "checked by hand"
+  },
+  {
+   "osm": "node/14357709194",
+   "name": "Belfield Music",
+   "lat": -33.902338,
+   "lon": 151.000469,
+   "website": "https://www.belfieldmusic.com.au/",
    "discogs": []
   },
   {
@@ -53,12 +121,39 @@
    "discogs": []
   },
   {
+   "osm": "node/3233706144",
+   "name": "Carlingford Music Centre",
+   "lat": -33.783222,
+   "lon": 151.047271,
+   "website": "https://carlingfordmusic.com.au",
+   "discogs": []
+  },
+  {
+   "osm": "node/6296999616",
+   "name": "Castle Hill Music",
+   "lat": -33.732667,
+   "lon": 151.005395,
+   "website": "",
+   "discogs": []
+  },
+  {
    "osm": "node/7222046362",
    "name": "Cosmos Factory",
    "lat": 59.341443,
    "lon": 18.049513,
    "website": "",
    "discogs": []
+  },
+  {
+   "osm": "node/11091444178",
+   "name": "Daddy Rich Records",
+   "lat": -33.903864,
+   "lon": 151.141347,
+   "website": "https://daddyrichrecords.com/",
+   "discogs": [
+    "DADDYRICHRECORDS"
+   ],
+   "how": "Discogs home page is the shop's website"
   },
   {
    "osm": "node/13381833910",
@@ -75,6 +170,17 @@
    "lon": 18.073238,
    "website": "",
    "discogs": []
+  },
+  {
+   "osm": "node/2365230295",
+   "name": "Egg Records",
+   "lat": -33.897238,
+   "lon": 151.179525,
+   "website": "",
+   "discogs": [
+    "eggrecords"
+   ],
+   "how": "checked by hand"
   },
   {
    "osm": "node/10247541640",
@@ -104,6 +210,22 @@
    "discogs": []
   },
   {
+   "osm": "node/12874131317",
+   "name": "Impressed Recordings",
+   "lat": -33.871407,
+   "lon": 151.218637,
+   "website": "https://impressedrecordings.com/",
+   "discogs": []
+  },
+  {
+   "osm": "node/5831328931",
+   "name": "Lawsons",
+   "lat": -33.877749,
+   "lon": 151.207648,
+   "website": "",
+   "discogs": []
+  },
+  {
    "osm": "node/2605888182",
    "name": "LH Musik och Audio",
    "lat": 59.303414,
@@ -123,6 +245,30 @@
    "how": "link on the shop's website"
   },
   {
+   "osm": "node/11898347314",
+   "name": "Mint Condition",
+   "lat": -33.915433,
+   "lon": 151.151391,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/3283194507",
+   "name": "Mr Piano",
+   "lat": -33.80596,
+   "lon": 151.091532,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/12181472215",
+   "name": "Musicians Avenue",
+   "lat": -33.8712,
+   "lon": 150.954762,
+   "website": "https://musiciansavenue.com.au/",
+   "discogs": []
+  },
+  {
    "osm": "node/6187968637",
    "name": "Nostalgipalatset",
    "lat": 59.343946,
@@ -134,6 +280,17 @@
    "how": "Discogs home page is the shop's website"
   },
   {
+   "osm": "node/13707141472",
+   "name": "Papa Disquo",
+   "lat": -33.898666,
+   "lon": 151.174207,
+   "website": "",
+   "discogs": [
+    "PapaDisquo"
+   ],
+   "how": "checked by hand"
+  },
+  {
    "osm": "node/6602795590",
    "name": "Pet Sounds",
    "lat": 59.31217,
@@ -143,6 +300,30 @@
     "petsoundsrecords"
    ],
    "how": "Discogs home page is the shop's website"
+  },
+  {
+   "osm": "node/14247009277",
+   "name": "Press Play",
+   "lat": -33.895879,
+   "lon": 151.182658,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/5902886038",
+   "name": "Prestige Music",
+   "lat": -33.890693,
+   "lon": 151.244066,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/14105465508",
+   "name": "Prop Records",
+   "lat": -33.887476,
+   "lon": 151.120855,
+   "website": "https://proprecords.com.au",
+   "discogs": []
   },
   {
    "osm": "node/13023093373",
@@ -166,6 +347,14 @@
     "RecordManiaSweden"
    ],
    "how": "link on the shop's website"
+  },
+  {
+   "osm": "way/256771945",
+   "name": "Record Store",
+   "lat": -33.880633,
+   "lon": 151.214756,
+   "website": "",
+   "discogs": []
   },
   {
    "osm": "node/4840006621",
@@ -201,6 +390,30 @@
    "how": "link on the shop's website"
   },
   {
+   "osm": "node/11296628897",
+   "name": "Red Eye Records",
+   "lat": -33.872483,
+   "lon": 151.206351,
+   "website": "https://redeye.com.au/",
+   "discogs": []
+  },
+  {
+   "osm": "node/13752288304",
+   "name": "Rocky Road Records",
+   "lat": -33.808434,
+   "lon": 151.183922,
+   "website": "https://rockyroadrecords.com.au/",
+   "discogs": []
+  },
+  {
+   "osm": "node/11664063114",
+   "name": "RPM Records",
+   "lat": -33.911561,
+   "lon": 151.158913,
+   "website": "",
+   "discogs": []
+  },
+  {
    "osm": "node/7271858006",
    "name": "Runtrunt",
    "lat": 59.341,
@@ -214,6 +427,22 @@
    "lat": 59.365255,
    "lon": 17.996526,
    "website": "https://rasundarecords.com/",
+   "discogs": []
+  },
+  {
+   "osm": "node/9196906405",
+   "name": "Saigon Music",
+   "lat": -33.918306,
+   "lon": 151.032918,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/6929445637",
+   "name": "Sandy's records",
+   "lat": -33.753631,
+   "lon": 151.285564,
+   "website": "",
    "discogs": []
   },
   {
@@ -255,6 +484,14 @@
    "discogs": []
   },
   {
+   "osm": "node/12203598366",
+   "name": "Sound Devices",
+   "lat": -33.812985,
+   "lon": 151.003307,
+   "website": "https://sounddevices.com.au/",
+   "discogs": []
+  },
+  {
    "osm": "node/4751475660",
    "name": "Sound Pollution",
    "lat": 59.324697,
@@ -287,6 +524,14 @@
    "discogs": []
   },
   {
+   "osm": "node/14038553596",
+   "name": "Tengu Records",
+   "lat": -33.89835,
+   "lon": 151.176673,
+   "website": "https://tengurecords.com/",
+   "discogs": []
+  },
+  {
    "osm": "node/7437177800",
    "name": "The Golden Oldies Shop",
    "lat": 59.34317,
@@ -300,6 +545,30 @@
    "lat": 59.299418,
    "lon": 17.981342,
    "website": "https://therockingchair.se/",
+   "discogs": []
+  },
+  {
+   "osm": "node/3278485277",
+   "name": "The Vintage Record",
+   "lat": -33.887518,
+   "lon": 151.170786,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/12869719582",
+   "name": "Top 10 Sound And Movie",
+   "lat": -33.881353,
+   "lon": 151.204137,
+   "website": "",
+   "discogs": []
+  },
+  {
+   "osm": "node/3979136660",
+   "name": "Utopia Records",
+   "lat": -33.874288,
+   "lon": 151.204894,
+   "website": "",
    "discogs": []
   },
   {
