@@ -1459,7 +1459,8 @@ async function checkForUpdate() {
   if (!runningVersion || !navigator.onLine || Date.now() - lastUpdateCheck < 5 * 60e3) return;
   lastUpdateCheck = Date.now();
   const now = await fileVersions("no-store");
-  if ([...now].some(([u, v]) => runningVersion.has(u) && runningVersion.get(u) !== v)) $("#update").hidden = false;
+  const bar = $("#update"); // missing for a moment after an update, if the page is older than this file
+  if (bar && [...now].some(([u, v]) => runningVersion.has(u) && runningVersion.get(u) !== v)) bar.hidden = false;
 }
 
 async function startUpdateChecks() {
@@ -1470,7 +1471,7 @@ async function startUpdateChecks() {
   setInterval(checkForUpdate, 30 * 60e3);
 }
 
-$("#update").addEventListener("click", async (e) => {
+$("#update")?.addEventListener("click", async (e) => {
   if (!e.target.closest("[data-act=update]")) return;
   e.target.disabled = true;
   // Fetch every file fresh first, so the reload can't pick up old copies from the browser's cache.

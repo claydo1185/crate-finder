@@ -111,6 +111,16 @@ export function setToken(token) {
   else prefs.del("discogsToken");
 }
 
+// iPhones pause an app that isn't on screen, and requests that were on their way then fail when you
+// come back. That isn't Discogs saying "slow down", so those are retried straight away, without a pause.
+let hiddenAt = 0;
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = Date.now();
+  });
+}
+const interrupted = (since) => document.hidden || hiddenAt >= since;
+
 export async function request(path, params = {}, { signal, priority = false } = {}) {
   const token = getToken();
   if (!token) throw new DiscogsError("Add your Discogs token in Settings first.", 401);
@@ -122,16 +132,17 @@ export async function request(path, params = {}, { signal, priority = false } = 
   url.searchParams.set("token", token);
   for (let attempt = 0; ; attempt += 1) {
     let res;
+    let startedAt = Date.now();
     try {
       // Retries jump the queue so a shop's pages finish in order.
-      res = await limiter.run(() => fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" }),
-        { signal, priority: priority || attempt > 0 });
+      res = await limiter.run(() => {
+        startedAt = Date.now();
+        return fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" });
+      }, { signal, priority: priority || attempt > 0 });
     } catch (err) {
-      if (err.name === "AbortError" || attempt >= 5 || !navigator.onLine) {
-        if (err.name !== "AbortError") throw new DiscogsError("Couldn't reach Discogs. Check your connection.", 0);
-        throw err;
-      }
-      limiter.backoff(15_000 * (attempt + 1)); // most likely Discogs saying "slow down"
+      if (err.name === "AbortError") throw err;
+      if (attempt >= 5 || !navigator.onLine) throw new DiscogsError("Couldn't reach Discogs. Check your connection.", 0);
+      if (!interrupted(startedAt)) limiter.backoff(15_000 * (attempt + 1)); // most likely Discogs saying "slow down"
       continue;
     }
     if (res.status === 429 && attempt < 5) {
