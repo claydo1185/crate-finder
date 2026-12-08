@@ -40,8 +40,8 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      Spotify in Settings once, it opens the song in Spotify instead.
    - **Is this a good price?** Once the stock is in, the app looks up the cheapest copy of each
      record on your playlists for sale anywhere on Discogs, and tags it **good price** (none cheaper),
-     **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition (prices by
-     condition need an account set up to sell), and that's often a well-played one. So a copy can cost
+     **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition, and
+     that's often a well-played one. So a copy can cost
      more and still be fair: by the postage you'd pay online, plus up to 60% for Mint, 40% for Near
      Mint or 15% for VG+. The card says what the cheapest copy costs, and when the condition made it fair.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
@@ -50,8 +50,8 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
-5. **Bargains.** Finds records in shops near you that cost well below what they go for on Discogs,
-   for their condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
+5. **Bargains.** Finds records in shops near you that are cheaper than every other copy for sale on
+   Discogs, in great condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
    while it does, checks the prices of the records most likely to be bargains. Discogs only gives prices
    one record at a time (about one a second), so the order matters: it checks the copies listed longest
    ago first (their prices are the likeliest to be out of date), then the most wanted on Discogs, then
@@ -62,20 +62,18 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
    must-buy pops up as a message. If Discogs asks for a pause or the connection drops, the hunt waits
    (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
-   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's at least 60%
-     under the going rate, or, without the price guide, a
+   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's a
      Mint or Near Mint copy that's the cheapest on Discogs, of a record at least 50 people want, and at
      least two thirds as many want as have (so it's scarce for how wanted it is). Half as many is
      enough when it's the cheapest of 20 or more copies (records with lots for sale are ones lots of
      people have, jazz especially). A VG+ copy counts too when more people want the record than have it.
-   - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
-     same condition usually sells for on Discogs (postage doesn't come into it: you buy in the shop). A worn copy is only a
-     bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
-     **seller settings** are filled in (discogs.com → Settings → Seller settings). Filling them in doesn't
-     put anything up for sale.
-   - **Cheapest on Discogs** (without the price guide): copies in VG+ or better that are cheaper than every
-     other copy for sale on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy,
-     so without the guide the app can't say how much cheaper.
+   - **Cheapest on Discogs**: copies in VG+ or better that are cheaper than every other copy for sale
+     on Discogs, of at least 5. Discogs' "lowest price" includes the shop's own copy, so the app can't
+     say how much cheaper.
+   - **Why not Discogs' price guide?** Accounts with seller settings get Discogs' price suggestions for
+     each condition, but they run far above real prices: on 30 records tested, the cheapest copy for sale
+     was typically under a third of the guide's figure. The guide would call most records bargains,
+     so the app doesn't use it.
    Checked prices are kept for a week, so going back is instant and each hunt carries on where the last
    stopped. A bargain found on a price over a day old says when it was checked, and the next hunt checks
    it again first.

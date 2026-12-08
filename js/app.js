@@ -8,7 +8,7 @@ import {
   FORMATS, formatKind, inFormat, cleanTitle,
 } from "./match.js";
 import {
-  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, HUNT_GRADES, CHEAPEST_GRADES, POSTAGE,
+  priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
 
@@ -1653,9 +1653,10 @@ $("#view-shops").addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// Bargains: records in shops near you that cost well below what they go for on Discogs, for their
-// condition. Discogs' price guide says what a copy in each condition sells for. Accounts without it
-// (no seller settings) get the next best thing: great copies that are the cheapest for sale anywhere.
+// Bargains: records in shops near you that are cheaper than every other copy for sale on Discogs, in
+// great condition. Discogs doesn't tell apps how much cheaper (its "lowest price" includes the shop's
+// own copy), and its price guide runs far above real prices (see market() in discogs.js), so
+// must-buys are judged by how many people want the record, against how many have it.
 //
 // Discogs gives prices one record at a time, about one a second, so the order matters. A hunt checks
 // the copies listed longest ago first (their prices are the likeliest to be out of date; in the
@@ -1691,7 +1692,7 @@ function poolAdd(items, group = true) {
     bz.seen.add(k);
     bz.pool.push(item);
     fresh.push(item);
-    if (huntScore(item.l)) {
+    if (huntScore(item.l, CHEAPEST_GRADES)) {
       const { kind, size } = formatKind(item.l.format);
       bz.present.add(kind);
       if (size) bz.present.add(size);
@@ -1716,10 +1717,9 @@ async function loadPool() {
 /** Add pool items to the records worth a price check (in the format you've chosen). */
 function groupAdd(items) {
   const format = currentFormat();
-  const grades = dg.guidesOff() ? CHEAPEST_GRADES : HUNT_GRADES;
   for (const item of items) {
     const { l } = item;
-    if (!inFormat(l.format, format) || !huntScore(l, grades)) continue;
+    if (!inFormat(l.format, format) || !huntScore(l, CHEAPEST_GRADES)) continue;
     const k = `${l.releaseId}:${l.price.currency}`;
     let g = bz.groupMap.get(k);
     if (!g) {
@@ -1753,9 +1753,9 @@ function bestUnchecked() {
   return best;
 }
 
-/** When a market was checked: the price guide's date when there's a guide, else the cheapest copy's. */
+/** When a market was checked. */
 function checkedAt(m) {
-  return (m?.guide?.byGrade && Object.keys(m.guide.byGrade).length ? m.guide.at : m?.stats?.at) || 0;
+  return m?.stats?.at || 0;
 }
 
 /** A record that's a bargain on a price checked over a day ago: it's checked again before anything new. */
@@ -1771,7 +1771,7 @@ function staleBargain() {
 
 /** Roughly how long checking n more records takes, at Discogs' pace. */
 function huntTime(n) {
-  const min = Math.ceil((n * (dg.guidesOff() ? 1 : 2)) / 55);
+  const min = Math.ceil(n / 55);
   return min < 90 ? `about ${plural(min, "minute")}` : `about ${Math.round(min / 60)} hours`;
 }
 
@@ -2075,7 +2075,6 @@ async function readStock(h) {
 }
 
 async function huntPrices(h) {
-  let guideOff = dg.guidesOff();
   try {
     while (hunt === h && !h.ctrl.signal.aborted) {
       const stale = staleBargain(); // a bargain on an old price: make sure it still is one
@@ -2105,10 +2104,6 @@ async function huntPrices(h) {
       }
       h.fails = 0;
       h.checked += 1;
-      if (dg.guidesOff() !== guideOff) { // no price guide after all: only great copies can be bargains now
-        guideOff = dg.guidesOff();
-        rankPool();
-      }
       drawBargains();
       huntBadge(true);
     }

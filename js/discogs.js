@@ -375,71 +375,30 @@ export async function priceStats(releaseId, currency, { signal, priority = false
   return out;
 }
 
-// Discogs' price guide ("price suggestions"): what a copy of a release in each condition goes for,
-// from past sales, in your Discogs currency. Discogs only gives it to accounts whose seller settings
-// are filled in; without them it answers 404 "You must fill out your seller settings first."
-const GUIDE_RETRY_MS = 864e5;
-
-/** True when your account had no price guide in the last day, so don't ask for it. */
-export function guidesOff() {
-  return Date.now() - prefs.get("guideOffAt", 0) < GUIDE_RETRY_MS;
-}
-
-/**
- * {at, byGrade: {"Mint (M)": {value, currency}, ...}} (empty when Discogs has no guide), or null
- * without seller settings. A saved one is used if it's under maxAge old.
- */
-export async function priceGuide(releaseId, { signal, priority = false, maxAge = DAY_MS } = {}) {
-  const key = `guide:${releaseId}`;
-  const hit = fresh(await idb.get(key).catch(() => null), maxAge);
-  if (hit) return hit;
-  if (guidesOff()) return null;
-  let body;
-  try {
-    body = await request(`/marketplace/price_suggestions/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
-  } catch (err) {
-    if (err.status === 404 && /seller settings/i.test(err.message)) {
-      prefs.set("guideOffAt", Date.now());
-      return null;
-    }
-    throw err;
-  }
-  const byGrade = {};
-  for (const [condition, v] of Object.entries(body || {})) {
-    if (v?.value > 0 && v.currency) byGrade[condition] = { value: v.value, currency: v.currency };
-  }
-  const out = { at: Date.now(), byGrade };
-  await idb.set(key, out).catch(() => {});
-  return out;
-}
-
-/** A market from a saved guide and cheapest copy (either may be missing), or null if that's not enough. */
-function savedMarket(guide, stats) {
-  if (guide && Object.keys(guide.byGrade).length) return { guide };
-  if (!guide && !guidesOff()) return null; // the guide may be there now: ask for it
-  return stats ? { guide, stats } : null;
-}
+// A release's market, for bargains: the cheapest copy for sale on Discogs.
+//
+// Discogs also has a price guide ("price suggestions") for accounts with seller settings, but it
+// isn't used: tested on 30 records in a Stockholm shop, the cheapest copy for sale was a median 29%
+// of the guide's value for its condition (2% to 59%), so the guide called 25 of them bargains when
+// only 3 were the cheapest copy anywhere. Its values are one number per release, scaled by a fixed
+// ladder for condition.
 
 /**
  * What's known about releases' markets without asking Discogs. records: [[releaseId, currency], ...].
- * For each, in the same order: {guide} when there's a price guide, else {guide, stats} with the
- * cheapest copy; null when it hasn't been checked in maxAge. Reads them all at once, so it's quick
- * for thousands of records.
+ * For each, in the same order: {stats} with the cheapest copy, or null when it hasn't been checked
+ * in maxAge. Reads them all at once, so it's quick for thousands of records.
  */
 export async function cachedMarkets(records, maxAge = DAY_MS) {
-  const keys = records.flatMap(([id, currency]) => [`guide:${id}`, `stats:${id}:${currency}`]);
-  const saved = await idb.getMany(keys).catch(() => []);
-  return records.map((_, i) => savedMarket(fresh(saved[2 * i], maxAge), fresh(saved[2 * i + 1], maxAge)));
+  const saved = await idb.getMany(records.map(([id, currency]) => `stats:${id}:${currency}`)).catch(() => []);
+  return records.map((_, i) => {
+    const stats = fresh(saved[i], maxAge);
+    return stats ? { stats } : null;
+  });
 }
 
-/**
- * A release's market: the price guide if your account gets one, else (or when it's empty) the
- * cheapest copy. opts.maxAge: how old a saved price may be (a day unless you say).
- */
+/** A release's market: {stats}, the cheapest copy. opts.maxAge: how old a saved price may be (a day unless you say). */
 export async function market(releaseId, currency, opts = {}) {
-  const guide = await priceGuide(releaseId, opts);
-  if (guide && Object.keys(guide.byGrade).length) return { guide };
-  return { guide, stats: await priceStats(releaseId, currency, opts) };
+  return { stats: await priceStats(releaseId, currency, opts) };
 }
 
 /**
