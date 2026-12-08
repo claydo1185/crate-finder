@@ -73,9 +73,12 @@ test("must-buys: well under half the going rate, or the cheapest great copy of a
   assert.equal(bargainVerdict(listing(aud(25), "Near Mint (NM or M-)"), g).must, false); // 58% off: a bargain, not a must
   assert.equal(bargainVerdict(listing(aud(38), "Near Mint (NM or M-)"), g).must, false); // 37% off: a bargain
   assert.equal(bargainVerdict(listing(aud(10), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(30) })).must, true); // 67% off, however few dollars
-  const nm = (extra, forSale = 20) => bargainVerdict(listing(aud(19.95), "Near Mint (NM or M-)", extra), stats(19.95, forSale));
+  const nm = (extra, forSale = 10) => bargainVerdict(listing(aud(19.95), "Near Mint (NM or M-)", extra), stats(19.95, forSale));
   assert.equal(nm({ want: 300, have: 400 }).must, true);
   assert.equal(nm({ want: 300, have: 500 }).must, false); // under two thirds as many want it as have it
+  assert.equal(nm({ want: 112, have: 209 }, 29).must, true); // ...but it beats 28 other copies, and over half as many want it
+  assert.equal(nm({ want: 112, have: 209 }, 19).must, false); // 18 others isn't enough for the lower bar
+  assert.equal(nm({ want: 100, have: 201 }, 29).must, false); // under half as many want it as have it
   assert.equal(nm({ want: 40, have: 50 }).must, false); // too few people want it
   assert.equal(nm({ want: 174, have: 210 }, 6).must, true); // a few copies, but people want it as much as have it
   assert.equal(nm({ want: 149, have: 327 }, 23).must, false); // lots for sale, because lots of people have it

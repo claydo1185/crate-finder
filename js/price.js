@@ -64,13 +64,19 @@ export const RARE_WANTS = 3;
 export const MUST_BUY_SHARE = 0.6;
 /**
  * Without the guide, a must-buy is a Mint or Near Mint copy that's the cheapest on Discogs, of a record
- * at least this many people want, and that at least MUST_BUY_DEMAND as many want as have. A VG+ copy
- * needs more people to want it than have it: being the cheapest says less when it isn't the best copy.
- * (How many copies are for sale doesn't come into it: records with lots for sale are ones lots of
- * people have.)
+ * at least this many people want, and that at least MUST_BUY_DEMAND as many want as have...
  */
 export const MUST_BUY_WANTS = 50;
 export const MUST_BUY_DEMAND = 2 / 3;
+/**
+ * ...or only MUST_BUY_MANY_DEMAND as many, when it's the cheapest of MUST_BUY_FOR_SALE or more: beating
+ * that many sellers says a lot by itself. (Records with lots for sale are ones lots of people have, so
+ * they rarely reach two thirds. Jazz especially: collectors keep their jazz records.)
+ * A VG+ copy needs more people to want it than have it: being the cheapest says less when it isn't
+ * the best copy.
+ */
+export const MUST_BUY_FOR_SALE = 20;
+export const MUST_BUY_MANY_DEMAND = 1 / 2;
 
 /**
  * Which records to check first, from what the shop's stock already says (no extra requests):
@@ -98,8 +104,8 @@ export function huntScore(l, grades = HUNT_GRADES) {
  *     of at least CHEAPEST_MIN_FOR_SALE, and in great condition.
  * must: too good to leave. At least MUST_BUY_SHARE under the going rate; or (no guide) a Mint or
  *   Near Mint copy that's the cheapest on Discogs, of a record at least MUST_BUY_WANTS people want,
- *   and at least two thirds as many want as have (so copies sell); or a VG+ one of a record more
- *   people want than have.
+ *   and at least two thirds as many want as have (so copies sell), or half as many when it's the
+ *   cheapest of 20 or more; or a VG+ one of a record more people want than have.
  */
 export function bargainVerdict(l, market) {
   const p = l?.price;
@@ -123,6 +129,8 @@ export function bargainVerdict(l, market) {
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
   if (!cheapest || !CHEAPEST_GRADES.has(grade) || !((s.forSale || 0) >= CHEAPEST_MIN_FOR_SALE)) return null;
   const have = l.have || 0;
-  const must = l.want >= MUST_BUY_WANTS && (grade === "VG+" ? l.want > have : l.want >= MUST_BUY_DEMAND * have);
+  const demand = grade === "VG+" ? l.want > have
+    : l.want >= (s.forSale >= MUST_BUY_FOR_SALE ? MUST_BUY_MANY_DEMAND : MUST_BUY_DEMAND) * have;
+  const must = l.want >= MUST_BUY_WANTS && demand;
   return { kind: "cheapest", forSale: s.forSale, grade, must };
 }

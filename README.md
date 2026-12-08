@@ -65,8 +65,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's at least 60%
      under the going rate, or, without the price guide, a
      Mint or Near Mint copy that's the cheapest on Discogs, of a record at least 50 people want, and at
-     least two thirds as many want as have (so it's scarce for how wanted it is). A VG+ copy counts
-     too when more people want the record than have it.
+     least two thirds as many want as have (so it's scarce for how wanted it is). Half as many is
+     enough when it's the cheapest of 20 or more copies (records with lots for sale are ones lots of
+     people have, jazz especially). A VG+ copy counts too when more people want the record than have it.
    - **Well below the going rate** (needs Discogs' price guide): at least 30% under what a copy in the
      same condition usually sells for on Discogs (postage doesn't come into it: you buy in the shop). A worn copy is only a
      bargain against what worn copies sell for. Discogs only shares its price guide with accounts whose
