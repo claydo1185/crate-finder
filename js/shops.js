@@ -159,6 +159,7 @@ export async function findDiscogs(shop, { signal } = {}) {
     have.add(u.username.toLowerCase());
     const home = siteDomain(u.home_page);
     if (domain && home && (home === domain || home.endsWith(`.${domain}`))) out.confirmed.push(u);
+    else if (domain && home) continue; // its own website is a different shop's
     else out.candidates.push(u);
   }
   return out;

@@ -38,8 +38,9 @@ only fetches what's been listed since your last visit.
 
 - **Discogs shows apps only a shop's newest 10,000 listings.** For bigger shops (Snickars has about
   32,000) the app says so; older stock isn't checked.
-- **Speed.** Discogs allows about one request a second, and each request returns 100 records. A
-  10,000-record shop takes about 1½ minutes the first time. Matches appear as soon as they're found.
+- **Speed.** Discogs allows 60 requests a minute, and each returns 100 records. A 10,000-record shop
+  takes about 2 minutes the first time. Matches appear as soon as they're found, and after that the
+  shop is instant. If Discogs asks for a pause, the app says so and carries on by itself.
 - **Spotify Development Mode.** The Spotify app ("Vinyl Sync") is in Development Mode, so only the
   Spotify accounts added under *User Management* in the
   [Spotify dashboard](https://developer.spotify.com/dashboard) can sign in (up to 5).
@@ -49,7 +50,8 @@ only fetches what's been listed since your last visit.
 ## Privacy
 
 Everything runs in your browser. Your Discogs token and Spotify sign-in are stored in this browser's
-local storage and sent only to Discogs and Spotify. There's no server, account or tracking. Map tiles
+local storage and sent only to Discogs and Spotify. (The Discogs token goes in the request address,
+which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
 and shop locations come from OpenStreetMap.
 
 ## For developers

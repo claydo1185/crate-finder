@@ -100,7 +100,7 @@ class Limiter {
 }
 
 // Discogs allows 60 requests per rolling minute per user, and rejected requests count too.
-export const limiter = new Limiter({ max: 55, windowMs: 60_000, concurrency: 2, burst: 8, intervalMs: 1100 });
+export const limiter = new Limiter({ max: 56, windowMs: 60_000, concurrency: 2, burst: 10, intervalMs: 1050 });
 
 export function getToken() {
   return prefs.get("discogsToken", "");
@@ -116,11 +116,15 @@ export async function request(path, params = {}, { signal, priority = false } = 
   if (!token) throw new DiscogsError("Add your Discogs token in Settings first.", 401);
   const url = new URL(API + path);
   for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, v);
+  // The token goes in the address, not an Authorization header. A header makes the browser send an
+  // extra "preflight" request first, and Discogs counts those against its anonymous limit (25 a minute),
+  // which stalls big shops. Discogs documents ?token= for personal tokens; it only ever goes to Discogs.
+  url.searchParams.set("token", token);
   for (let attempt = 0; ; attempt += 1) {
     let res;
     try {
       // Retries jump the queue so a shop's pages finish in order.
-      res = await limiter.run(() => fetch(url, { headers: { Authorization: `Discogs token=${token}` }, signal }),
+      res = await limiter.run(() => fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" }),
         { signal, priority: priority || attempt > 0 });
     } catch (err) {
       if (err.name === "AbortError" || attempt >= 5 || !navigator.onLine) {
@@ -192,9 +196,24 @@ function compact(l, seller) {
   };
 }
 
-function inventoryPage(seller, page, opts) {
+function inventoryPage(seller, page, opts, [sort, order] = ["listed", "desc"]) {
   return request(`/users/${encodeURIComponent(seller)}/inventory`,
-    { per_page: PER_PAGE, page, sort: "listed", sort_order: "desc" }, opts);
+    { per_page: PER_PAGE, page, sort, sort_order: order }, opts);
+}
+
+/**
+ * Shops often list thousands of records in the same second, and Discogs orders ties differently on
+ * each page, so paging by date repeats some listings and skips others. Item names hardly ever tie,
+ * so shops that fit in the 10,000 limit are read in that order. Bigger shops are read newest first.
+ */
+async function wholeStockSort(seller, signal) {
+  try {
+    const u = await user(seller, { signal });
+    if (u.num_for_sale && u.num_for_sale <= MAX_PAGES * PER_PAGE) return ["item", "asc"];
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+  }
+  return ["listed", "desc"];
 }
 
 /**
@@ -239,8 +258,9 @@ export async function loadInventory(seller, { onBatch = () => {}, onProgress = (
     return out;
   }
 
-  // Whole stock (up to the newest 10,000): page 1 first, then the rest in parallel within the rate limit.
-  const first = await inventoryPage(seller, 1, { signal, priority: true });
+  // Whole stock (up to 10,000): page 1 first, then the rest in parallel within the rate limit.
+  const sort = await wholeStockSort(seller, signal);
+  const first = await inventoryPage(seller, 1, { signal, priority: true }, sort);
   const total = first.pagination.items;
   const pages = Math.min(first.pagination.pages, MAX_PAGES);
   const byPage = [first.listings.map((l) => compact(l, seller))];
@@ -249,7 +269,7 @@ export async function loadInventory(seller, { onBatch = () => {}, onProgress = (
   onProgress({ loaded, total, done: pages <= 1, cachedAt: null });
   const rest = [];
   for (let page = 2; page <= pages; page += 1) {
-    rest.push(inventoryPage(seller, page, { signal }).then((body) => {
+    rest.push(inventoryPage(seller, page, { signal }, sort).then((body) => {
       const batch = body.listings.map((l) => compact(l, seller));
       byPage[page - 1] = batch;
       loaded += batch.length;

@@ -608,6 +608,7 @@ async function openResults(key) {
   run = r;
   scheduleRender(r, true);
   const signal = r.ctrl.signal;
+  const tick = setInterval(() => (r.done || run !== r ? clearInterval(tick) : scheduleRender(r)), 2000);
 
   for (const u of users) dg.user(u, { signal }).then((info) => { r.sellers.set(u, info); scheduleRender(r); }).catch(() => {});
 
@@ -685,7 +686,19 @@ function inFilter(playlists, filter) {
   return filter === "all" || playlists.has(filter);
 }
 
-function listingRow(l, extra = "") {
+/** Copies of the same release in one row: [[cheapest, ...others], ...], keeping the given order. */
+function groupCopies(listings, keyOf = (l) => l) {
+  const groups = new Map();
+  for (const item of listings) {
+    const l = keyOf(item);
+    const k = l.releaseId ? `r${l.releaseId}` : `${l.artist}|${l.title}|${l.format}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(item);
+  }
+  return [...groups.values()];
+}
+
+function listingRow(l, extra = "", copies = []) {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
   return html`<button class="item" type="button" data-listing="${l.seller}:${l.id}">
     ${safeUrl(l.thumb) ? html`<img src="${safeUrl(l.thumb)}" alt="" loading="lazy">` : html`<span class="ph"></span>`}
@@ -695,7 +708,7 @@ function listingRow(l, extra = "") {
       <span class="m">${meta}</span>
       ${extra}
     </span>
-    <span class="p">${price(l.price)}<small>${grade(l.condition)}</small></span>
+    <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small></span>
   </button>`;
 }
 
@@ -719,7 +732,9 @@ function renderResults(r) {
   const pagesLeft = Math.ceil(Math.max(0, t.visible - t.loaded) / dg.PER_PAGE);
   let status;
   if (r.error) status = html`<span class="err">${r.error}</span>`;
-  else if (!t.done) {
+  else if (!t.done && dg.limiter.blockedUntil > Date.now() + 1500) {
+    status = html`Checked ${num(t.loaded)} of ${num(t.visible)} · Discogs asked for a short pause, carrying on in ${Math.ceil((dg.limiter.blockedUntil - Date.now()) / 1000)} s…`;
+  } else if (!t.done) {
     const eta = dg.estimateSeconds(pagesLeft);
     status = t.loaded
       ? html`Checked ${num(t.loaded)} of ${num(t.visible)} records${eta > 15 ? html` · about ${eta > 90 ? `${Math.round(eta / 60)} min` : `${Math.round(eta / 10) * 10} s`} left` : ""}…`
@@ -733,39 +748,49 @@ function renderResults(r) {
     return s ? `${u} · ${num(s.num_for_sale)} for sale` : u;
   }).join(" + ");
 
-  const recordCards = records.map((m) => {
+  r.copies = new Map();
+  const remember = (copies) => {
+    const sorted = [...copies].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
+    r.copies.set(`${sorted[0].seller}:${sorted[0].id}`, sorted);
+    return sorted;
+  };
+  const recordGroups = groupCopies(records, (m) => m.listing);
+  const recordCards = recordGroups.map((group) => {
+    const m = group[0];
+    const copies = remember(group.map((x) => x.listing));
     const pl = [...m.record.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
-    return listingRow(m.listing, html`<span class="why ${m.sure ? "" : "maybe"}">${m.sure ? "♫ You play " : "Another version of "}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`);
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${m.sure ? "♫ You play " : "Another version of "}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies);
   });
 
   const artistGroups = artists.map((g) => {
     const pl = [...g.artist.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
-    const shown = g.listings.slice(0, 4);
-    const more = g.listings.length - shown.length;
+    const releases = groupCopies(g.listings).map(remember);
+    const shown = releases.slice(0, 4);
+    const more = releases.length - shown.length;
     return html`<div class="group">
       <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}</span></div>
-      ${shown.map((l) => listingRow(l))}
+      ${shown.map((copies) => listingRow(copies[0], "", copies))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
   });
 
   const nothingYet = !records.length && !artists.length;
-  render(el, html`
+  const top = html`
     <header class="results-head">
       <a class="back" href="#/map" aria-label="Back to map">‹</a>
       <div class="titles"><h1>${r.shop.name}</h1><p class="muted small">${sellerInfo}</p></div>
       <button class="icon" data-act="reload" type="button" aria-label="Reload all stock" title="Reload all stock" ${t.done ? "" : html`disabled`}>↻</button>
     </header>
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
-    <p class="status muted small">${r.stage || status}</p>
-
+    <p class="status muted small">${r.stage || status}</p>`;
+  const body = html`
     ${chips.length > 1 ? html`<div class="chips" role="tablist">
       <button type="button" class="chip ${r.filter === "all" ? "on" : ""}" data-filter="all">All playlists</button>
       ${chips.map(([id, n]) => html`<button type="button" class="chip ${r.filter === id ? "on" : ""}" data-filter="${id}">${names.get(id)} <small>${n}</small></button>`)}
     </div>` : ""}
 
     ${records.length ? html`<section class="results">
-      <h2>On your playlists <span class="count">${records.length}</span></h2>
+      <h2>On your playlists <span class="count">${recordGroups.length}</span></h2>
       ${recordCards}
     </section>` : ""}
 
@@ -779,9 +804,21 @@ function renderResults(r) {
       : html`<span class="spinner"></span> Looking through the shop's records…`}</p>` : ""}
 
     ${t.total > t.visible ? html`<p class="note muted small">Discogs only shows apps a shop's newest ${num(t.visible)} listings (this shop has ${num(t.total)}), so ask staff about older stock too.</p>` : ""}
-  `);
-  if (r.expanded) {
-    for (const key of r.expanded) expandGroup(r, key);
+  `;
+  // Redraw the list only when it changed, so covers don't flicker while stock is loading.
+  if (!$("#res-top", el) || r.drawnFor !== el.dataset.run) {
+    render(el, html`<div id="res-top"></div><div id="res-body"></div>`);
+    el.dataset.run = r.drawnFor = String(r.started);
+    r.bodySig = "";
+  }
+  render($("#res-top", el), top);
+  const sig = fmt(body);
+  if (sig !== r.bodySig) {
+    $("#res-body", el).innerHTML = sig;
+    r.bodySig = sig;
+    if (r.expanded) {
+      for (const key of r.expanded) expandGroup(r, key);
+    }
   }
 }
 
@@ -790,8 +827,12 @@ function expandGroup(r, key) {
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
   if (!g || !btn) return;
   const sorted = [...g.listings].sort((a, b) => (a.price?.value ?? 0) - (b.price?.value ?? 0));
+  const releases = groupCopies(sorted);
   const div = document.createElement("div");
-  render(div, html`${sorted.slice(4).map((l) => listingRow(l))}`);
+  render(div, html`${releases.slice(4).map((copies) => {
+    r.copies.set(`${copies[0].seller}:${copies[0].id}`, copies);
+    return listingRow(copies[0], "", copies);
+  })}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -812,7 +853,7 @@ $("#view-results").addEventListener("click", (e) => {
   }
   const item = e.target.closest("[data-listing]");
   if (item) {
-    showListing(r.listings.get(item.dataset.listing), r);
+    showListing(r.listings.get(item.dataset.listing), r, r.copies?.get(item.dataset.listing) || []);
     return;
   }
   if (e.target.closest("[data-act=reload]")) {
@@ -825,10 +866,14 @@ $("#view-results").addEventListener("click", (e) => {
 });
 
 /** Big, clear card you can show to the shop staff. */
-function showListing(l, r) {
+function showListing(l, r, copies = []) {
   if (!l) return;
   const modal = $("#modal");
   const notes = l.comments ? html`<p class="notes">“${l.comments}”</p>` : "";
+  const others = copies.length > 1 ? html`<h3>${copies.length} copies in this shop</h3>
+    <ul class="copies">${copies.map((c) => html`<li><a href="${safeUrl(c.uri)}" target="_blank" rel="noopener">
+      <b>${price(c.price)}</b> <span>Record ${grade(c.condition)}${c.sleeve ? ` · Sleeve ${grade(c.sleeve)}` : ""}</span>
+      <span class="muted">#${c.id}</span></a></li>`)}</ul>` : "";
   render(modal, html`<div class="dialog" role="dialog" aria-modal="true" aria-label="${l.artist} – ${l.title}">
     <button class="close" data-act="close" type="button" aria-label="Close">×</button>
     ${safeUrl(l.thumb) ? html`<img class="cover" src="${safeUrl(l.thumb)}" alt="">` : ""}
@@ -844,6 +889,7 @@ function showListing(l, r) {
       <dt>Discogs item</dt><dd>#${l.id}${r.users.length > 1 ? ` · ${l.seller}` : ""}</dd>
     </dl>
     ${notes}
+    ${others}
     <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">Open on Discogs</a>
   </div>`);
   modal.hidden = false;
