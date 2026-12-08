@@ -1947,11 +1947,12 @@ $("#view-bargains").addEventListener("change", (e) => {
 // ---------------------------------------------------------------------------
 // Updates. An app opened from the Home Screen keeps running the version it started with (iPhones
 // rarely close it), so when it comes back to the front, ask the server whether any of its files
-// have changed, and offer to load the new version.
+// have changed, and offer to load the new version. Also as soon as it opens: phones may reuse files
+// they downloaded up to 10 minutes ago (GitHub Pages says so), so it can open on the old version.
 
 const appBase = new URL(".", location.href).href;
 let runningVersion = null; // file -> its ETag (or date) in the version this page is running
-let lastUpdateCheck = Date.now();
+let lastUpdateCheck = 0;
 
 function appFiles() {
   const files = new Set([appBase]);
@@ -1990,6 +1991,7 @@ async function startUpdateChecks() {
     if (document.visibilityState === "visible") checkForUpdate();
   });
   setInterval(checkForUpdate, 30 * 60e3);
+  checkForUpdate();
 }
 
 $("#update")?.addEventListener("click", async (e) => {
