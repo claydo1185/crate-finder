@@ -602,7 +602,7 @@ function sellerLine(u) {
 }
 
 function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
-  const dist = here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
+  const dist = here && shops.onMap(shop) && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const site = safeUrl(shop.website.startsWith("http") ? shop.website.replace(/^http:/, "https:") : shop.website ? `https://${shop.website}` : "");
   const head = html`
     <button class="close" data-act="close" type="button" aria-label="Close">×</button>
@@ -1526,8 +1526,9 @@ function linkedShops() {
   return shops.list().filter((s) => shops.isLinked(s));
 }
 
+/** Linked shops you can walk into (online shops aren't near anywhere), nearest first when that's known. */
 function nearShops() {
-  const all = linkedShops();
+  const all = linkedShops().filter(shops.onMap);
   if (!here) return all;
   return all.filter((s) => shops.distanceM(here, s) <= NEAR_M)
     .sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b)); // check the nearest first
@@ -1600,7 +1601,8 @@ async function renderShops() {
     shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
   }
   // Then whatever changed since (new stock, playlists or format), nearest first.
-  const list = linkedShops().sort((a, b) => (here ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
+  const list = linkedShops().sort((a, b) => shops.onMap(b) - shops.onMap(a)
+    || (here && shops.onMap(a) ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
   for (const s of list) {
     if (route.name !== "shops") break; // counted next time
     if (await countShop(s)) drawMyShops();
@@ -1620,11 +1622,15 @@ function drawMyShops(force = false) {
   if (el.hidden || !$("#shops-list", el)) return;
   const sortBy = here && prefs.get("shopSort", "records") === "near" ? "near" : "records";
   const near = nearShops();
-  const dist = (s) => (here ? shops.distanceM(here, s) : 0);
+  const dist = (s) => (here && shops.onMap(s) ? shops.distanceM(here, s) : 0);
   const count = (s) => shopCounts.get(s.key)?.records ?? -1;
-  const list = linkedShops().sort((a, b) => (sortBy === "records" ? count(b) - count(a) : 0)
-    || dist(a) - dist(b) || a.name.localeCompare(b.name));
-  const best = sortBy === "records" && count(list[0] || {}) > 0 ? list[0].key : null;
+  const order = (a, b) => (sortBy === "records" ? count(b) - count(a) : 0) || dist(a) - dist(b) || a.name.localeCompare(b.name);
+  // Shops you can walk into, then online shops (Discogs sellers with records from your wantlist).
+  const walkIn = linkedShops().filter(shops.onMap).sort(order);
+  const online = linkedShops().filter((s) => !shops.onMap(s))
+    .sort((a, b) => count(b) - count(a) || b.wants - a.wants || a.name.localeCompare(b.name));
+  const list = [...walkIn, ...online];
+  const best = sortBy === "records" && count(walkIn[0] || {}) > 0 ? walkIn[0].key : null;
 
   const c = shopCheck;
   const head = html`
@@ -1644,12 +1650,13 @@ function drawMyShops(force = false) {
     : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : "");
   status.hidden = !status.textContent;
 
-  const rows = html`${list.length ? list.map((s) => {
+  const row = (s) => {
     const n = shopCounts.get(s.key);
     const checking = c && c.list[c.i]?.key === s.key;
     const failed = c?.failed.get(s.key) || shopCheckFailed.get(s.key);
     const line = [
-      here && shops.formatDistance(dist(s)),
+      shops.onMap(s) ? here && shops.formatDistance(dist(s)) : `Online${s.address ? ` · ${s.address}` : ""}`,
+      s.wants ? `${num(s.wants)} of your wants` : "",
       n?.artists ? `${num(n.artists)} by your artists` : "",
       failed || (n ? `checked ${ago(n.at)}` : "not checked yet"),
     ].filter(Boolean).join(" · ");
@@ -1661,7 +1668,12 @@ function drawMyShops(force = false) {
           : n?.records != null ? html`<span class="score"><b>${num(n.records)}</b><small>${n.records === 1 ? "record" : "records"}</small></span>`
           : html`<span class="go">Check ›</span>`}
       </a></li>`;
-  }) : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}`;
+  };
+  const rows = html`${list.length ? html`${walkIn.map(row)}${online.length ? html`<li class="group">
+      <h2>Online shops <span class="count">${online.length}</span></h2>
+      <p class="muted small">Discogs sellers with the most records from your wantlist, most first (counted in December 2026).
+        You can't walk in, so they aren't in “Check all shops” or the Bargains hunt near you: tap one to check it.</p></li>${online.map(row)}` : ""}`
+    : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}`;
   const listSig = fmt(rows);
   if (listSig !== shopsDrawn.list) {
     if (!force && busy()) {
@@ -2059,7 +2071,7 @@ const checkedNote = (at) => (at && Date.now() - at > dg.DAY_MS ? ` · checked ${
 
 function bargainRow(item, showShop, fresh = false) {
   const { l, shop, v, at } = item;
-  const dist = showShop && here && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
+  const dist = showShop && here && shops.onMap(shop) && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const where = showShop ? html` <i>· ${[shop.name, dist].filter(Boolean).join(" · ")}</i>` : "";
   const must = v.must ? html`<b>Must buy</b> · ` : ungraded(l) ? html`<i>Condition not listed</i> · ` : "";
   // Sorted by discount on the price guide: that's the discount shown.

@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-08",
+ "updated": "2026-12-09",
  "areas": [
   [
    59.25,
@@ -625,6 +625,1030 @@
    "lon": 18.043993,
    "website": "",
    "discogs": []
+  },
+  {
+   "key": "discogs:recordsale-de",
+   "name": "recordsale-de",
+   "website": "https://recordsale.de",
+   "address": "Berlin, Germany",
+   "discogs": [
+    "recordsale-de"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 36
+  },
+  {
+   "key": "discogs:vinylminded",
+   "name": "vinylminded",
+   "website": "http://www.vinyl-minded.com",
+   "address": "Cesena FC, Italy",
+   "discogs": [
+    "vinylminded"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 25
+  },
+  {
+   "key": "discogs:sokvinyl.it",
+   "name": "sokvinyl.it",
+   "website": "http://sokvinyl.it",
+   "address": "Puglia",
+   "discogs": [
+    "sokvinyl.it"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 24
+  },
+  {
+   "key": "discogs:notonlabel",
+   "name": "NotOnLabel",
+   "website": "",
+   "address": "Belgium",
+   "discogs": [
+    "NotOnLabel"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 23
+  },
+  {
+   "key": "discogs:marvawhitney13",
+   "name": "marvawhitney13",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "marvawhitney13"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 19
+  },
+  {
+   "key": "discogs:bordentownrecords",
+   "name": "bordentownrecords",
+   "website": "http://www.the-record-collector.com/",
+   "address": "Bordentown NJ USA",
+   "discogs": [
+    "bordentownrecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 18
+  },
+  {
+   "key": "discogs:vinylshopus",
+   "name": "VinylShopUS",
+   "website": "",
+   "address": "Suwanee GA",
+   "discogs": [
+    "VinylShopUS"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 16
+  },
+  {
+   "key": "discogs:www.hhv.de",
+   "name": "www.hhv.de",
+   "website": "http://www.hhv.de",
+   "address": "Berlin, Germany",
+   "discogs": [
+    "www.hhv.de"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 16
+  },
+  {
+   "key": "discogs:mega-mix",
+   "name": "MEGA-MIX",
+   "website": "http://mega-mix.jp/",
+   "address": "Japan",
+   "discogs": [
+    "MEGA-MIX"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 13
+  },
+  {
+   "key": "discogs:vinylempire",
+   "name": "vinylempire",
+   "website": "",
+   "address": "Miami, FL",
+   "discogs": [
+    "vinylempire"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 12
+  },
+  {
+   "key": "discogs:bonus-beats",
+   "name": "Bonus-Beats",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Bonus-Beats"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 12
+  },
+  {
+   "key": "discogs:themhunted",
+   "name": "ThemHunted",
+   "website": "",
+   "address": "United States/Canada",
+   "discogs": [
+    "ThemHunted"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 12
+  },
+  {
+   "key": "discogs:dobshizzle",
+   "name": "Dobshizzle",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Dobshizzle"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 12
+  },
+  {
+   "key": "discogs:juno_records",
+   "name": "Juno_Records",
+   "website": "https://www.juno.co.uk",
+   "address": "London",
+   "discogs": [
+    "Juno_Records"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 12
+  },
+  {
+   "key": "discogs:mrvinylbaltimore",
+   "name": "MrVinylBaltimore",
+   "website": "",
+   "address": "Greenmount West",
+   "discogs": [
+    "MrVinylBaltimore"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 11
+  },
+  {
+   "key": "discogs:c-v-r",
+   "name": "C-v-R",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "C-v-R"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 11
+  },
+  {
+   "key": "discogs:demonfuzz-records",
+   "name": "Demonfuzz-Records",
+   "website": "",
+   "address": "Rotterdam",
+   "discogs": [
+    "Demonfuzz-Records"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 10
+  },
+  {
+   "key": "discogs:supermegarecords",
+   "name": "supermegarecords",
+   "website": "",
+   "address": "Milan",
+   "discogs": [
+    "supermegarecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:theslutbunny",
+   "name": "theslutbunny",
+   "website": "https://furtherrecords.com/",
+   "address": "Seattle, WA",
+   "discogs": [
+    "theslutbunny"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:herold_music",
+   "name": "Herold_Music",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Herold_Music"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:trublife",
+   "name": "trublife",
+   "website": "",
+   "address": "USA",
+   "discogs": [
+    "trublife"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:black-monk",
+   "name": "Black-Monk",
+   "website": "https://www.schallplatten-ankauf-verkauf.at",
+   "address": "Vienna, Austria",
+   "discogs": [
+    "Black-Monk"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:makaticity44",
+   "name": "Makaticity44",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Makaticity44"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 9
+  },
+  {
+   "key": "discogs:lot.of.music",
+   "name": "Lot.Of.Music",
+   "website": "https://lotofmusic.com",
+   "address": "Netherlands",
+   "discogs": [
+    "Lot.Of.Music"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:drogadiscos",
+   "name": "Drogadiscos",
+   "website": "",
+   "address": "San Vicente España",
+   "discogs": [
+    "Drogadiscos"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:vinyl.eu",
+   "name": "vinyl.eu",
+   "website": "http://vinyl.eu",
+   "address": "Denmark, Europe",
+   "discogs": [
+    "vinyl.eu"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:shivinyl",
+   "name": "shivinyl",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "shivinyl"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:nickdvyne",
+   "name": "nickdvyne",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "nickdvyne"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:mion.berlin",
+   "name": "MION.Berlin",
+   "website": "http://www.mion.berlin",
+   "address": "Germany, Berlin",
+   "discogs": [
+    "MION.Berlin"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:johnmanshiprecords",
+   "name": "johnmanshiprecords",
+   "website": "http://www.raresoulman.co.uk",
+   "address": "MELTON MOWBRAY",
+   "discogs": [
+    "johnmanshiprecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:parisdjs",
+   "name": "ParisDJs",
+   "website": "http://www.parisdjs.com",
+   "address": "Rueil Malmaison, France",
+   "discogs": [
+    "ParisDJs"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 8
+  },
+  {
+   "key": "discogs:vinylsalvationskg",
+   "name": "VinylSalvationSKG",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "VinylSalvationSKG"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:royaltsound",
+   "name": "royaltsound",
+   "website": "",
+   "address": "Philadelphia",
+   "discogs": [
+    "royaltsound"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:sdakad",
+   "name": "sdakad",
+   "website": "",
+   "address": "Ghent, Belgium",
+   "discogs": [
+    "sdakad"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:beautiful-vinyl",
+   "name": "Beautiful-Vinyl",
+   "website": "",
+   "address": "Co Durham England",
+   "discogs": [
+    "Beautiful-Vinyl"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:recordcityjp",
+   "name": "RecordCityJP",
+   "website": "https://www.recordcity.jp/en",
+   "address": "Tokyo",
+   "discogs": [
+    "RecordCityJP"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:silverfox45",
+   "name": "silverfox45",
+   "website": "",
+   "address": "Cheltenham",
+   "discogs": [
+    "silverfox45"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 7
+  },
+  {
+   "key": "discogs:vinylexchange.co.uk",
+   "name": "vinylexchange.co.uk",
+   "website": "http://www.vinylexchange.co.uk",
+   "address": "Manchester, UK",
+   "discogs": [
+    "vinylexchange.co.uk"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:contented-records",
+   "name": "contented-records",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "contented-records"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:flashbacklondon",
+   "name": "FlashbackLondon",
+   "website": "http://www.flashback.co.uk",
+   "address": "London UK",
+   "discogs": [
+    "FlashbackLondon"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:discotheques",
+   "name": "discotheques",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "discotheques"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:gemcollector",
+   "name": "gemcollector",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "gemcollector"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:vinyl_underground",
+   "name": "Vinyl_Underground",
+   "website": "https://vinylunderground.co.uk/",
+   "address": "Northampton, UK",
+   "discogs": [
+    "Vinyl_Underground"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:one-music-eu",
+   "name": "One-Music-EU",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "One-Music-EU"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:recordshopshibuya",
+   "name": "recordshopshibuya",
+   "website": "https://l-tike.com/recordshop/index.html",
+   "address": "Tokyo",
+   "discogs": [
+    "recordshopshibuya"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:masterclassic",
+   "name": "masterclassic",
+   "website": "",
+   "address": "Uk",
+   "discogs": [
+    "masterclassic"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:str_intl.",
+   "name": "STR_INTL.",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "STR_INTL."
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:hobdensrecords",
+   "name": "Hobdensrecords",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Hobdensrecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:themusicloft",
+   "name": "TheMusicLoft",
+   "website": "",
+   "address": "rome, italy, via carlo conti rossini 55",
+   "discogs": [
+    "TheMusicLoft"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 6
+  },
+  {
+   "key": "discogs:discosmurcia",
+   "name": "discosmurcia",
+   "website": "http://www.Discoscomix.es",
+   "address": "MURCIA. C/ ENRIQUE VILLAR BAJO 11",
+   "discogs": [
+    "discosmurcia"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:superior_2018",
+   "name": "Superior_2018",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "Superior_2018"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:recordstore.it",
+   "name": "Recordstore.it",
+   "website": "https://www.recordstore.it",
+   "address": "Italy",
+   "discogs": [
+    "Recordstore.it"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:gianniparrinidj",
+   "name": "GianniParrinidj",
+   "website": "",
+   "address": "Cattolica Italy",
+   "discogs": [
+    "GianniParrinidj"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:vinyleers",
+   "name": "vinyleers",
+   "website": "https://www.vinyleers.com",
+   "address": "Leiden, The Netherlands",
+   "discogs": [
+    "vinyleers"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:oldschoolraver55",
+   "name": "oldschoolraver55",
+   "website": "",
+   "address": "Kent",
+   "discogs": [
+    "oldschoolraver55"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:statementrecords",
+   "name": "StatementRecords",
+   "website": "",
+   "address": "East Midlands, UK",
+   "discogs": [
+    "StatementRecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:juswax",
+   "name": "juswax",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "juswax"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:sakisfan",
+   "name": "sakisfan",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "sakisfan"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:birchall",
+   "name": "birchall",
+   "website": "",
+   "address": "Chorley, Lancashire, United Kingdom",
+   "discogs": [
+    "birchall"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:lewisdene",
+   "name": "lewisdene",
+   "website": "",
+   "address": "Houston, Texas",
+   "discogs": [
+    "lewisdene"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:gramaphonerecords",
+   "name": "gramaphonerecords",
+   "website": "https://gramaphonerecords.com/",
+   "address": "Chicago, Illinois, USA",
+   "discogs": [
+    "gramaphonerecords"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:spectron",
+   "name": "spectron",
+   "website": "http://www.randomacoustics.com",
+   "address": "bern",
+   "discogs": [
+    "spectron"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:hybrid-vinyl",
+   "name": "Hybrid-Vinyl",
+   "website": "",
+   "address": "Cheltenham",
+   "discogs": [
+    "Hybrid-Vinyl"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:basscleff",
+   "name": "BassCleff",
+   "website": "",
+   "address": "Toronto",
+   "discogs": [
+    "BassCleff"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:discofunky",
+   "name": "discofunky",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "discofunky"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:tztx",
+   "name": "tztx",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "tztx"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:michaelreinboth",
+   "name": "MichaelReinboth",
+   "website": "",
+   "address": "Munich",
+   "discogs": [
+    "MichaelReinboth"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:recordsbymail",
+   "name": "recordsbymail",
+   "website": "https://www.recordsbymail.com",
+   "address": "Portland, OR",
+   "discogs": [
+    "recordsbymail"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:paralleluniversum",
+   "name": "paralleluniversum",
+   "website": "http://www.parallel-schallplatten.de",
+   "address": "Cologne",
+   "discogs": [
+    "paralleluniversum"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:spacehall.de",
+   "name": "spacehall.de",
+   "website": "",
+   "address": "Zossener Str. 35, 10961 Berlin, Germany",
+   "discogs": [
+    "spacehall.de"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:blacktracks",
+   "name": "blacktracks",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "blacktracks"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:barcelonacityrecord",
+   "name": "BarcelonaCityRecord",
+   "website": "",
+   "address": "C/ Jerusalem 32, Barcelona",
+   "discogs": [
+    "BarcelonaCityRecord"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:djclassix",
+   "name": "djclassix",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "djclassix"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:gilbobo",
+   "name": "GILBOBO",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "GILBOBO"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 5
+  },
+  {
+   "key": "discogs:mountainmusik",
+   "name": "mountainmusik",
+   "website": "",
+   "address": "Carlsbad Springs ,Ontario, Canada",
+   "discogs": [
+    "mountainmusik"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:thevinylmusicstore2",
+   "name": "thevinylmusicstore2",
+   "website": "http://www.thevinylmusicstore.com",
+   "address": "Italy",
+   "discogs": [
+    "thevinylmusicstore2"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:the_eternal_instant",
+   "name": "The_Eternal_Instant",
+   "website": "",
+   "address": "UK",
+   "discogs": [
+    "The_Eternal_Instant"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:blacklight",
+   "name": "blacklight",
+   "website": "",
+   "address": "Aarhus C, Denmark",
+   "discogs": [
+    "blacklight"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:vinylove59",
+   "name": "Vinylove59",
+   "website": "",
+   "address": "France",
+   "discogs": [
+    "Vinylove59"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:77special",
+   "name": "77special",
+   "website": "",
+   "address": "Madrid, Spain",
+   "discogs": [
+    "77special"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "manual:rush-hour-amsterdam",
+   "name": "Rush Hour",
+   "lat": 52.374678,
+   "lon": 4.890368,
+   "website": "https://www.rushhour.nl/",
+   "address": "Spuistraat 116, Amsterdam",
+   "discogs": [
+    "RushHour"
+   ],
+   "how": "added by hand (on your Shop my wants list); not on OpenStreetMap, placed from its address",
+   "wants": 4
+  },
+  {
+   "key": "discogs:deepstar",
+   "name": "deepstar",
+   "website": "",
+   "address": "Germany",
+   "discogs": [
+    "deepstar"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:floodernyc",
+   "name": "FlooderNYC",
+   "website": "",
+   "address": "NY",
+   "discogs": [
+    "FlooderNYC"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:sml_music_store",
+   "name": "SML_Music_store",
+   "website": "",
+   "address": "Queens, New York",
+   "discogs": [
+    "SML_Music_store"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:cosmicsound",
+   "name": "cosmicsound",
+   "website": "",
+   "address": "padova",
+   "discogs": [
+    "cosmicsound"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:richnrgflash",
+   "name": "richnrgflash",
+   "website": "http://www.energyflash.co.uk",
+   "address": "Brighton UK",
+   "discogs": [
+    "richnrgflash"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:kaleidosmoker",
+   "name": "kaleidosmoker",
+   "website": "http://www.soundeffect-records.gr",
+   "address": "Athens, Greece",
+   "discogs": [
+    "kaleidosmoker"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:vinylyze",
+   "name": "vinylyze",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "vinylyze"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:docfunkey",
+   "name": "docfunkey",
+   "website": "",
+   "address": "",
+   "discogs": [
+    "docfunkey"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:warehouse_sale",
+   "name": "Warehouse_Sale",
+   "website": "",
+   "address": "Piraeus, Hellas",
+   "discogs": [
+    "Warehouse_Sale"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:permanent_warehouse",
+   "name": "Permanent_Warehouse",
+   "website": "https://www.permanentrecordsla.com/",
+   "address": "United States",
+   "discogs": [
+    "Permanent_Warehouse"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "discogs:impressions_sonores",
+   "name": "Impressions_sonores",
+   "website": "https://impressions-sonores.common-ground.io",
+   "address": "France",
+   "discogs": [
+    "Impressions_sonores"
+   ],
+   "how": "online only: a Discogs seller from your Shop my wants list (December 2026)",
+   "wants": 4
+  },
+  {
+   "key": "manual:phonica-records",
+   "name": "Phonica Records",
+   "lat": 51.514317,
+   "lon": -0.13708,
+   "website": "https://www.phonicarecords.com/",
+   "address": "51 Poland St, Soho, London",
+   "discogs": [],
+   "how": "added by hand; not on OpenStreetMap, placed from its address. No stock the app can read: its Discogs account (PhonicaRecords) has nothing for sale and its own webshop blocks apps"
   }
  ]
 }

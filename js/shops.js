@@ -41,6 +41,7 @@ export function load() {
         all.set(key, {
           key, name: s.name, lat: s.lat, lon: s.lon, website: s.website || "",
           address: s.address || "", discogs: s.discogs || [], how: s.how || "",
+          wants: s.wants || 0, // records from your Discogs wantlist it had for sale when it was added
         });
       }
     } catch (err) {
@@ -182,7 +183,15 @@ export async function findDiscogs(shop, { signal } = {}) {
   return out;
 }
 
+/**
+ * Has a place on the map. Online shops don't: Discogs sellers added for what they sell (records from
+ * your wantlist), which you can't walk into. They're never "near you".
+ */
+export const onMap = (s) => s?.lat != null && s?.lon != null;
+
+/** Metres between two places; Infinity when either has no place on the map. */
 export function distanceM(a, b) {
+  if (!onMap(a) || !onMap(b)) return Infinity;
   const R = 6371e3, rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;

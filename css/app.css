@@ -496,6 +496,10 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .shop-list .score b { font-size: 1.35rem; line-height: 1.1; color: var(--accent); }
 .shop-list .score small { font-size: 0.72rem; color: var(--muted); }
 .shop-list li.best a { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.shop-list li.group { margin: 18px 2px 10px; }
+.shop-list li.group h2 { margin: 0 0 2px; font-size: 1.05rem; }
+.shop-list li.group .count { color: var(--muted); font-weight: 500; }
+.shop-list li.group p { margin: 0; }
 .shop-list .info .tag {
   font-size: 0.7rem;
   font-weight: 700;

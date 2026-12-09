@@ -51,6 +51,12 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
+   **Online shops**, below the shops you can walk into, are Discogs sellers with the most records from
+   your wantlist (taken from Discogs' *Shop my wants* page in December 2026), most first, with how many
+   of your wants each had then. They have no place on the map, so they aren't in *Check all shops* or
+   the Bargains hunt near you: tap one to check its stock, or hunt its bargains from there. To add more,
+   put an entry like the others in data/known-shops.json, with no `lat`/`lon` and its Discogs name.
+
 5. **Bargains.** Finds records in shops near you that you could resell on Discogs for £50 or more profit
    (**Most money**, where it starts), or that are cheaper than every other copy for sale on Discogs, in
    great condition (**Best first**). Tap **Hunt for bargains**: the app reads each shop's stock, nearest
@@ -179,7 +185,7 @@ js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
 js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs or a webshop
-data/known-shops.json shops already linked (so they show without an OpenStreetMap search)
+data/known-shops.json shops already linked (so they show without an OpenStreetMap search), and online shops
 tools/                find_discogs_links.py (link a city's shops), make_icons.py
 ```
 
