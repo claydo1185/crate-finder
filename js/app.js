@@ -5,11 +5,11 @@ import * as shops from "./shops.js";
 import * as pv from "./preview.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
-  FORMATS, formatKind, inFormat, cleanTitle,
+  FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant,
 } from "./match.js";
 import {
   priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded, guideDiscount,
-  couldFlip, moneyOrder, inGBP, flipFloor, FLIP_TARGET, FLIP_TARGETS, SELL_FEES,
+  couldFlip, moneyOrder, inGBP, flipFloor, FLIP_TARGET, FLIP_TARGETS, SELL_FEES, copyGrade, NO_COVER,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
 
@@ -738,6 +738,7 @@ async function openResults(key) {
     acc: { records: [], artists: new Map(), seen: new Set() },
     progress: new Map(), filter: "all", stage: "Reading your playlists…", error: "", listings: new Map(), prices: new Map(),
     sellers: new Map(), started: Date.now(),
+    wantIdx: null, wantAcc: { records: [], seen: new Set() }, wantLoading: false, wantError: "", // your Discogs wantlist
   };
   run = r;
   scheduleRender(r, true);
@@ -750,6 +751,7 @@ async function openResults(key) {
     for (const l of batch) r.listings.set(`${l.seller}:${l.id}`, l);
     if (r.idx) matchInventory(batch, r.idx.index, r.acc);
     else r.pending.push(...batch);
+    if (r.wantIdx) matchWants(r, batch);
     scheduleRender(r);
   };
   // Start downloading stock straight away; read playlists at the same time.
@@ -758,6 +760,7 @@ async function openResults(key) {
     onBatch: addBatch,
     onProgress: (p) => { r.progress.set(u, p); scheduleRender(r); },
   })));
+  if (wantsOn()) loadWants(r);
   try {
     r.idx = await getIndex((done, total) => {
       r.stage = total ? `Reading your playlists… ${done} of ${total}` : "Reading your playlists…";
@@ -785,13 +788,79 @@ async function openResults(key) {
   if (!r.error && r.idx) checkPrices(r);
 }
 
+/** Include your Discogs wantlist when browsing a shop? Remembered for every shop; on unless you leave it out. */
+const wantsOn = () => prefs.get("withWants", true) !== false;
+
+/** Look listings up on your wantlist (each once). */
+function matchWants(r, listings) {
+  for (const l of listings) {
+    const k = `${l.seller}:${l.id}`;
+    if (r.wantAcc.seen.has(k)) continue;
+    r.wantAcc.seen.add(k);
+    const m = matchWant(l, r.wantIdx);
+    if (m) r.wantAcc.records.push({ listing: l, ...m });
+  }
+}
+
 /**
- * "Is this a good price?" for the records on your playlists: once the stock is in, look up the
- * cheapest copy of each on Discogs (one request each, saved for a day).
+ * Read your Discogs wantlist (saved, and read again when it's over an hour old: a request per 100
+ * records), then look up the shop's stock read so far on it. New stock is looked up as it comes in.
+ */
+async function loadWants(r) {
+  if (r.wantIdx || r.wantLoading) return;
+  r.wantLoading = true;
+  r.wantError = "";
+  scheduleRender(r);
+  try {
+    if (!discogsUser) {
+      discogsUser = (await dg.identity()).username;
+      prefs.set("discogsUser", discogsUser);
+    }
+    const { wants } = await dg.wantlist(discogsUser, { signal: r.ctrl.signal });
+    if (run !== r) return;
+    r.wantIdx = buildWantIndex(wants);
+    matchWants(r, r.listings.values());
+    if (r.done && !r.error && r.idx) checkPrices(r); // the stock was in first: price the wantlist's records too
+  } catch (err) {
+    if (err.name === "AbortError" || run !== r) return;
+    r.wantError = err.status === 404 ? "Discogs couldn't find your wantlist." : err.message || "Couldn't read your wantlist.";
+  } finally {
+    r.wantLoading = false;
+    scheduleRender(r);
+  }
+}
+
+/** The records whose price is checked: those on your playlists, and on your wantlist when it's included. */
+function pricedListings(r) {
+  const out = summarize(r.acc).records.map((m) => m.listing);
+  if (wantsOn()) out.push(...r.wantAcc.records.map((m) => m.listing));
+  return [...new Set(out)]; // a record on both once
+}
+
+/**
+ * "Is this a good price?" for the records on your playlists and wantlist: once the stock is in, look
+ * up the cheapest copy of each on Discogs (one request each, saved for a day). Asked again while it
+ * runs (your wantlist came in), it goes round again for the records it hasn't priced.
  */
 async function checkPrices(r) {
+  if (r.pricing) {
+    r.priceAgain = true;
+    return;
+  }
+  r.pricing = true;
+  try {
+    do {
+      r.priceAgain = false;
+      await checkPricesOnce(r);
+    } while (r.priceAgain && run === r && !r.ctrl.signal.aborted);
+  } finally {
+    r.pricing = false;
+  }
+}
+
+async function checkPricesOnce(r) {
   // A webshop's catalogue says the Discogs release of only some records: look up the rest (once each).
-  const unknown = summarize(r.acc).records.map((m) => m.listing).filter((l) => !l.releaseId && l.price && dg.isWebshop(l.seller));
+  const unknown = pricedListings(r).filter((l) => !l.releaseId && l.price && dg.isWebshop(l.seller));
   r.priceCheck = { done: 0, total: unknown.length };
   for (const l of unknown) {
     if (run !== r) return;
@@ -804,8 +873,7 @@ async function checkPrices(r) {
     scheduleRender(r);
   }
   const todo = new Map(); // release -> currency
-  for (const m of summarize(r.acc).records) {
-    const l = m.listing;
+  for (const l of pricedListings(r)) {
     if (l.releaseId && l.price?.currency && !r.prices.has(l.releaseId)) todo.set(l.releaseId, l.price.currency);
   }
   r.priceCheck = { done: 0, total: todo.size };
@@ -954,7 +1022,7 @@ const DEAL_TAG = { good: "good price", fair: "fair price", high: "pricey" };
 
 /** The small price tag on a row, once its price has been checked. */
 function dealTag(r, l) {
-  const v = priceVerdict(l.price, r.prices.get(l.releaseId), l.condition);
+  const v = priceVerdict(l.price, r.prices.get(l.releaseId), l.condition, l.sleeve);
   return v ? html`<small class="deal ${v.level}">${DEAL_TAG[v.level]}</small>` : "";
 }
 
@@ -962,7 +1030,7 @@ function dealTag(r, l) {
 function dealText(l, stats) {
   if (stats === undefined) return html`<span class="muted">Checking Discogs…</span>`;
   if (stats === null) return html`<span class="muted">Couldn't check Discogs just now.</span>`;
-  const v = priceVerdict(l.price, stats, l.condition);
+  const v = priceVerdict(l.price, stats, l.condition, l.sleeve);
   if (!v) return html`<span class="muted">No ${l.offDiscogs ? "" : "other "}copies for sale on Discogs.</span>`;
   const n = v.forSale > 1 ? `${num(v.forSale)} for sale` : "";
   if (v.level === "good" && l.offDiscogs) {
@@ -975,9 +1043,13 @@ function dealText(l, stats) {
   if (v.level === "good") {
     return html`<b class="deal good">Good price</b> · ${v.forSale > 1 ? `the cheapest of ${n} on Discogs` : "the only copy for sale on Discogs"}`;
   }
-  const grade = gradeOf(l.condition);
-  const verdict = v.level === "fair" ? (v.grade ? `Fair price for a ${GRADE_NAMES[v.grade]} copy` : "Fair price")
-    : CONDITION_PREMIUM[grade] ? `Pricey, even for a ${GRADE_NAMES[grade]} copy` : "Pricey";
+  // The copy's grade is its record's or its sleeve's, whichever is worse: say so when it's the sleeve's.
+  const grade = copyGrade(l);
+  const media = gradeOf(l.condition);
+  const copy = (g) => `${GRADE_NAMES[g]} copy${g !== media ? ` (${GRADE_NAMES[media] || media} record, ${GRADE_NAMES[g]} sleeve)` : ""}`;
+  const verdict = v.level === "fair" ? (v.grade ? `Fair price for a ${copy(v.grade)}` : "Fair price")
+    : CONDITION_PREMIUM[grade] ? `Pricey, even for a ${copy(grade)}`
+      : grade && grade !== media && CONDITION_PREMIUM[media] ? `Pricey, with a ${grade === NO_COVER ? "missing cover" : `${GRADE_NAMES[grade] || grade} sleeve`}` : "Pricey";
   return html`<b class="deal ${v.level}">${verdict}</b> · the cheapest on Discogs is ${price(v.lowest)} plus postage,
     in any condition${n ? ` (${n})` : ""}`;
 }
@@ -1074,7 +1146,7 @@ function groupCopies(listings, keyOf = (l) => l) {
   return [...groups.values()];
 }
 
-function listingRow(l, extra = "", copies = [], deal = "") {
+function listingRow(l, extra = "", copies = [], deal = "", cond = null) {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
   const key = `${l.seller}:${l.id}`;
   const state = nowPlaying.key === key ? nowPlaying.via : "";
@@ -1091,7 +1163,7 @@ function listingRow(l, extra = "", copies = [], deal = "") {
         <span class="m">${meta}</span>
         ${extra}
       </span>
-      <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : grade(l.condition)}</small>${deal}</span>
+      <span class="p">${price(l.price)}<small>${copies.length > 1 ? `${copies.length} copies` : cond ?? grade(l.condition)}</small>${deal}</span>
     </button>
   </div>`;
 }
@@ -1122,9 +1194,13 @@ function renderResults(r, force = false) {
     records: everything.records.filter((m) => fits(m.listing)),
     artists: everything.artists.map((g) => ({ ...g, listings: g.listings.filter(fits) })).filter((g) => g.listings.length),
   };
+  // Your Discogs wantlist, when it's included: the pressing you want, or another pressing of it.
+  const withWants = wantsOn();
+  const wantsAll = withWants ? r.wantAcc.records : [];
+  const wantsHere = wantsAll.filter((m) => fits(m.listing));
   // The menu offers the formats this shop's matches come in.
-  const formatOptions = formatChoices(
-    formatsPresent([...everything.records.map((m) => m.listing), ...everything.artists.flatMap((g) => g.listings)]), format);
+  const formatOptions = formatChoices(formatsPresent([...everything.records.map((m) => m.listing),
+    ...everything.artists.flatMap((g) => g.listings), ...wantsAll.map((m) => m.listing)]), format);
   const formatLabel = FORMATS.find(([k]) => k === format)[1];
 
   // Playlist chips. The number is how many records from that playlist the shop has: the same count
@@ -1138,11 +1214,15 @@ function renderResults(r, force = false) {
   for (const g of res.artists) for (const p of g.artist.playlists) chipIds.add(p);
   const chips = [...chipIds].filter((id) => names.has(id)).map((id) => [id, counts.get(id) || 0])
     .sort((a, b) => b[1] - a[1] || names.get(a[0]).localeCompare(names.get(b[0])));
-  const allRecords = groupCopies(res.records, (m) => m.listing).length;
-  if (r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
+  const wantCount = groupCopies(wantsHere, (m) => m.listing).length;
+  // "All": every record from your playlists and wantlist, a record on both counted once.
+  const allRecords = groupCopies([...res.records, ...wantsHere], (m) => m.listing).length;
+  if (r.filter === "wants" ? !wantCount : r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
 
+  // The wantlist chip shows only your wantlist; a playlist's chip, only that playlist.
   const records = res.records.filter((m) => inFilter(m.record.playlists, r.filter));
   const artists = res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
+  const wants = r.filter === "all" || r.filter === "wants" ? wantsHere : [];
   const artistListings = artists.reduce((n, g) => n + g.listings.length, 0);
 
   const pct = t.visible ? Math.min(100, Math.round((t.loaded / t.visible) * 100)) : 0;
@@ -1219,8 +1299,26 @@ function renderResults(r, force = false) {
     </div>`;
   });
 
-  const nothingYet = !records.length && !artists.length;
-  const anyMatches = everything.records.length > 0 || everything.artists.length > 0;
+  // Your wantlist: the pressings you want first, then other pressings. "Recently added" means added to your wantlist.
+  const wantGroups = groupCopies(wants, (m) => m.listing).map((group) => ({ m: group[0], copies: remember(group.map((x) => x.listing)) }));
+  const wantValue = (g) => (by === "recent" ? g.m.want.added || null : listingSortValue(g.copies[0], by));
+  const sortedWants = [
+    ...sortBy(wantGroups.filter((g) => g.m.exact), wantValue, { desc }),
+    ...sortBy(wantGroups.filter((g) => !g.m.exact), wantValue, { desc }),
+  ];
+  const wantCards = sortedWants.map(({ m, copies }) => {
+    const l = copies[0];
+    const key = `${l.seller}:${l.id}`;
+    if (!r.playTargets.has(key)) r.playTargets.set(key, { title: l.title, artist: l.artist, fallback: null });
+    const added = by === "recent" && m.want.added ? shortDate(m.want.added) : "";
+    const pressing = [m.want.year, m.want.format].filter(Boolean).join(" ");
+    const why = m.exact ? `♥ On your wantlist${added ? ` since ${added}` : ""}`
+      : `♥ Your wantlist has ${pressing ? `the ${pressing} pressing` : "another pressing"}${added ? ` (added ${added})` : ""}`;
+    return listingRow(l, html`<span class="why ${m.exact ? "" : "maybe"}">${why}</span>`, copies, dealTag(r, l));
+  });
+
+  const nothingYet = !records.length && !artists.length && !wants.length;
+  const anyMatches = everything.records.length > 0 || everything.artists.length > 0 || wantsAll.length > 0;
   const hiddenByFormat = nothingYet && anyMatches; // there are matches, just not in this format
   const head = html`
     <header class="results-head">
@@ -1233,6 +1331,11 @@ function renderResults(r, force = false) {
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
     <p class="status muted small ${r.error ? "has-err" : ""}">${r.stage || status}</p>`;
   const body = html`
+    ${wants.length ? html`<section class="results">
+      <h2>On your wantlist <span class="count">${sortedWants.length}</span></h2>
+      ${wantCards}
+    </section>` : ""}
+
     ${records.length ? html`<section class="results">
       <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
       ${recordCards}
@@ -1247,7 +1350,7 @@ function renderResults(r, force = false) {
       <button type="button" class="link" data-act="all-formats">Show all formats</button></p>` : ""}
 
     ${nothingYet && !hiddenByFormat ? html`<p class="empty">${t.done && !r.stage
-      ? html`Nothing from your playlists in this shop's stock right now.<br><a href="#/settings">Add more playlists</a> or try another shop.`
+      ? html`Nothing from your playlists${withWants ? " or wantlist" : ""} in this shop's stock right now.<br><a href="#/settings">Add more playlists</a> or try another shop.`
       : html`<span class="spinner"></span> Looking through the shop's records…`}</p>` : ""}
 
     ${t.total > t.visible ? html`<p class="note muted small">Discogs only shows apps a shop's newest ${num(t.visible)} listings (this shop has ${num(t.total)}), so ask staff about older stock too.</p>` : ""}
@@ -1255,6 +1358,11 @@ function renderResults(r, force = false) {
   if (!$("#res-body", el) || r.drawnFor !== el.dataset.run) {
     render(el, html`<div id="res-head"></div><div id="res-status"></div>
       <div class="chips" role="tablist" hidden></div>
+      <div class="sortbar" data-row="wants">
+        <label for="wants" class="muted small">Wantlist</label>
+        <select id="wants" data-wants><option value="on">Include</option><option value="off">Leave out</option></select>
+        <span class="muted small note" data-wants-note></span>
+      </div>
       <div class="sortbar" data-row="format" hidden>
         <label for="format" class="muted small">Format</label>
         <select id="format" data-format></select>
@@ -1276,7 +1384,9 @@ function renderResults(r, force = false) {
 
   // Chips and menus are updated in place, never rebuilt, so you can slide the chips and tap them
   // while the shop's stock is still loading.
-  const chipItems = chips.length > 1 ? [["all", "All playlists", allRecords], ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
+  const wantChip = wantCount ? [["wants", "♥ Wantlist", wantCount]] : [];
+  const chipItems = chips.length + wantChip.length > 1
+    ? [["all", wantChip.length ? "All" : "All playlists", allRecords], ...wantChip, ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
   const chipRow = $(".chips", el);
   chipRow.hidden = !chipItems.length;
   patchChildren(chipRow, chipItems, ([id]) => id, ([id]) => makeChip(id),
@@ -1286,6 +1396,16 @@ function renderResults(r, force = false) {
       b.classList.toggle("on", r.filter === id);
       b.setAttribute("aria-selected", r.filter === id);
     });
+
+  // Wantlist: included or left out, and how reading it went.
+  const wantsMenu = $("#wants", el);
+  if (wantsMenu.value !== (withWants ? "on" : "off")) wantsMenu.value = withWants ? "on" : "off";
+  wantsMenu.classList.toggle("on", !withWants); // highlighted when it hides something, like the other menus
+  const wantsNote = $("[data-wants-note]", el);
+  const noteText = !withWants ? "" : r.wantError ? r.wantError : r.wantLoading ? "Reading your wantlist…"
+    : r.wantIdx ? plural(r.wantIdx.size, "record") : "";
+  if (wantsNote.textContent !== noteText) wantsNote.textContent = noteText;
+  wantsNote.classList.toggle("err", !!(withWants && r.wantError));
 
   $("[data-row=format]", el).hidden = !anyMatches;
   const formatMenu = $("#format", el);
@@ -1405,7 +1525,7 @@ $("#view-results").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("[data-act=reload]")) {
-    Promise.all(r.users.map((u) => dg.forgetInventory(u))).then(() => {
+    Promise.all([...r.users.map((u) => dg.forgetInventory(u)), dg.forgetWantlist(discogsUser)]).then(() => {
       const key = r.shop.key;
       stopResults();
       openResults(key);
@@ -1415,7 +1535,13 @@ $("#view-results").addEventListener("click", (e) => {
 
 $("#view-results").addEventListener("change", (e) => {
   if (!run) return;
-  if (e.target.matches("[data-sort]")) prefs.set("sort", { by: e.target.value, reverse: false });
+  if (e.target.matches("[data-wants]")) {
+    prefs.set("withWants", e.target.value === "on");
+    if (wantsOn()) {
+      loadWants(run); // the first time it's included in this shop
+      if (run.wantIdx && run.done && !run.error && run.idx) checkPrices(run);
+    }
+  } else if (e.target.matches("[data-sort]")) prefs.set("sort", { by: e.target.value, reverse: false });
   else if (e.target.matches("[data-format]")) prefs.set("format", e.target.value);
   else return;
   renderResults(run, true);
@@ -1463,6 +1589,7 @@ function showListing(l, r, copies = [], online = null) {
       ${l.label ? html`<dt>Label</dt><dd>${l.label}</dd>` : ""}
       ${l.catno && l.catno !== "none" ? html`<dt>Cat. no.</dt><dd class="big">${l.catno}</dd>` : ""}
       <dt>Format</dt><dd>${l.format}${l.year ? ` · ${l.year}` : ""}</dd>
+      ${r.genre ? html`<dt>Genre</dt><dd>${r.genre}</dd>` : ""}
       <dt>Condition</dt><dd>${conditionOf(l)}</dd>
       <dt>Price</dt><dd class="big">${price(l.price)}</dd>
       ${online ? html`<dt>Online</dt><dd>${online}</dd>`
@@ -1775,6 +1902,7 @@ const bz = {
   groups: [], groupMap: new Map(), // records worth a price check, one per release and currency
   market: new Map(), byKey: new Map(), shown: new Map(), head: "", list: "", ready: Promise.resolve(), // shown: key -> when first drawn
   guides: new Map(), rates: new Map(), // price guides by release (for Biggest discount), exchange rates "AUD:SEK" -> 7.1
+  genres: new Map(), // release -> {genres, styles}, for the bargains found (the Genre menu)
 };
 let hunt = null; // while hunting: {ctrl, scope, reading, readIdx, nShops, pct, stockDone, checked, current, wake}
 const huntFailed = new Map(); // shop key -> why its stock couldn't be read
@@ -1911,6 +2039,7 @@ async function refreshBargains() {
   }
   await savedCounts();
   await savedGuides();
+  await savedGenres();
   drawBargains(true);
 }
 
@@ -2000,7 +2129,7 @@ function fillGuides() {
   (async () => {
     try {
       while (bargainSort() === "discount" && !$("#view-bargains").hidden && !dg.guidesOff()) {
-        const graded = bargainsFound().cheapest.filter((x) => gradeOf(x.l.condition));
+        const graded = bargainsFound().cheapest.filter((x) => copyGrade(x.l));
         const next = graded.find((x) => !bz.guides.has(x.l.releaseId));
         if (next) {
           bz.guides.set(next.l.releaseId, await dg.priceGuide(next.l.releaseId, { priority: true }));
@@ -2025,10 +2154,26 @@ function fillGuides() {
   })();
 }
 
-/** What's been found among the records checked so far. */
-function bargainsFound() {
-  const below = [];
-  const cheapest = [];
+/** The genre Bargains shows ("" for all), remembered. */
+const bargainGenre = () => prefs.get("bargainGenre", "") || "";
+/** A record's genres, once looked up (see fillGenres()), else null. */
+const genresOf = (l) => bz.genres.get(l.releaseId)?.genres || null;
+/** "Jazz · Hard Bop, Modal", for the staff card. */
+function genreText(l) {
+  const g = bz.genres.get(l.releaseId);
+  return g ? [g.genres.join(", "), g.styles.slice(0, 3).join(", ")].filter(Boolean).join(" · ") : "";
+}
+/** Is this verdict a bargain the list shows? Most money leaves out smaller profits. */
+const listedBargain = (v) => !!v && (!moneySort() || v.kind === "below" || v.flip || v.profit == null);
+
+/**
+ * What's been found among the records checked so far, in the genre you've chosen (genre: "" for all).
+ * Also genres: how many of the bargains listed are in each genre (before choosing one), and
+ * unknownGenre: how many of them have no genre yet (they're left out until it's known).
+ */
+function bargainsFound(genre = bargainGenre()) {
+  let below = [];
+  let cheapest = [];
   let checked = 0;
   const target = flipTarget();
   for (const g of bz.groups) {
@@ -2046,16 +2191,67 @@ function bargainsFound() {
   // Or Most money: flips, then ones that could be (see moneyOrder()); smaller profits aren't listed.
   below.sort((a, b) => b.v.must - a.v.must || b.v.saving - a.v.saving);
   const best = (a, b) => b.v.must - a.v.must || b.v.forSale - a.v.forSale || huntScore(b.l) - huntScore(a.l);
-  let smaller = 0;
+  let dropped = []; // Most money: smaller profits, not listed
   if (moneySort()) {
     cheapest.sort(moneyOrder);
-    const keep = cheapest.filter((x) => x.v.flip || x.v.profit == null);
-    smaller = cheapest.length - keep.length;
-    cheapest.splice(0, cheapest.length, ...keep);
+    dropped = cheapest.filter((x) => !listedBargain(x.v));
+    cheapest = cheapest.filter((x) => listedBargain(x.v));
   } else cheapest.sort(bargainSort() === "discount" ? (a, b) => (b.gd.saving ?? -Infinity) - (a.gd.saving ?? -Infinity) || best(a, b) : best);
+  // Genres: Discogs gives a release's genres (usually one, sometimes two or three) on its own page.
+  const genres = new Map();
+  let unknownGenre = 0;
+  for (const x of [...below, ...cheapest]) {
+    const gs = genresOf(x.l);
+    if (!gs) unknownGenre += 1;
+    for (const name of gs || []) genres.set(name, (genres.get(name) || 0) + 1);
+  }
+  const listed = below.length + cheapest.length; // in every genre
+  if (genre) {
+    const fits = (x) => !!genresOf(x.l)?.includes(genre);
+    [below, cheapest, dropped] = [below.filter(fits), cheapest.filter(fits), dropped.filter(fits)];
+  }
   const must = below.filter((x) => x.v.must).length + cheapest.filter((x) => x.v.must).length;
   const flips = cheapest.filter((x) => x.v.flip).length;
-  return { below, cheapest, checked, must, flips, smaller };
+  return { below, cheapest, checked, must, flips, smaller: dropped.length, genres, unknownGenre, listed };
+}
+
+/** The genres already saved for the bargains found (no requests). */
+async function savedGenres() {
+  const { below, cheapest } = bargainsFound("");
+  const ids = [...new Set([...below, ...cheapest].map((x) => x.l.releaseId))].filter((id) => !bz.genres.has(id));
+  const saved = await dg.cachedGenres(ids);
+  ids.forEach((id, i) => saved[i] && bz.genres.set(id, saved[i]));
+}
+
+let genreFill = false; // looking genres up now
+let genreFailAt = 0;
+
+/**
+ * The Genre menu needs each bargain's genres, which shops' stock doesn't say: one request per
+ * release, saved for months. A hunt looks them up as it finds bargains; this fills in the rest
+ * (bargains found on prices saved before), top of the list first, while Bargains is open.
+ */
+function fillGenres() {
+  if (genreFill || Date.now() - genreFailAt < 60e3) return;
+  genreFill = true;
+  (async () => {
+    try {
+      while (!$("#view-bargains").hidden) {
+        const { below, cheapest } = bargainsFound("");
+        const next = [...below, ...cheapest].find((x) => !bz.genres.has(x.l.releaseId));
+        if (!next) break;
+        bz.genres.set(next.l.releaseId, await dg.releaseGenres(next.l.releaseId, { priority: huntPriority }));
+        drawBargains();
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        genreFailAt = Date.now(); // try again in a minute
+        console.warn("Couldn't look up a genre", err);
+      }
+    } finally {
+      genreFill = false;
+    }
+  })();
 }
 
 const about = (p) => price({ value: p.value >= 20 ? Math.round(p.value) : p.value, currency: p.currency });
@@ -2090,7 +2286,24 @@ function bargainRow(item, showShop, fresh = false) {
           : html`<span class="why">${must}${guide}Cheapest of ${num(v.forSale)} on Discogs${checkedNote(at)}${where}</span>`;
   const tag = html`<small class="deal good">${money && v.profit != null ? `+${about({ value: v.profit, currency: cur })}` : less || "cheapest"}</small>`;
   const cls = [fresh && "fresh", v.must && "must"].filter(Boolean).join(" ");
-  return cls ? html`<div class="${cls}">${listingRow(l, why, [], tag)}</div>` : listingRow(l, why, [], tag);
+  const row = listingRow(l, why, [], tag, shortCondition(l));
+  return cls ? html`<div class="${cls}">${row}</div>` : row;
+}
+
+/** Record and sleeve grades, short, under a bargain's price: "NM/VG+", or just "NM" when they're the same or the sleeve isn't graded. */
+function shortCondition(l) {
+  const media = grade(l.condition);
+  const sleeve = gradeOf(l.sleeve) || (/^no cover$/i.test(l.sleeve || "") ? "no cover" : "");
+  return sleeve && sleeve !== media ? `${media}/${sleeve}` : media;
+}
+
+/** A copy's condition in words: "Near Mint", "Mint, in a VG+ sleeve", "Near Mint, sleeve too". */
+function copyWords(l) {
+  const name = (g) => GRADE_NAMES[g] || g;
+  const media = gradeOf(l.condition);
+  const sleeve = gradeOf(l.sleeve);
+  if (sleeve) return sleeve === media ? `${name(media)}, sleeve too` : `${name(media)}, in a ${name(sleeve)} sleeve`;
+  return /generic/i.test(l.sleeve || "") ? `${name(media)}, in a generic sleeve` : name(media);
 }
 
 /** The bargain in words, for the staff card. */
@@ -2101,7 +2314,7 @@ function bargainText({ l, v, at, gd }) {
   const when = at && Date.now() - at > dg.DAY_MS ? html` Prices checked ${ago(at)}: a hunt checks them again first.` : "";
   if (v.kind === "below") {
     return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Bargain"}</b> · a ${name} copy usually goes for
-      about ${about(v.worth)} on Discogs (its price guide, from past sales). This one's ${Math.round(v.saving * 100)}% less.${when}`;
+      about ${about(v.worth)} on Discogs (its price guide, from past sales). This one's ${copyWords(l)}, and ${Math.round(v.saving * 100)}% less.${when}`;
   }
   const wanted = v.must && l.want != null ? ` ${num(l.want)} people want it on Discogs and ${num(l.have || 0)} have it, so copies sell.` : "";
   const cur = l.price.currency;
@@ -2115,10 +2328,10 @@ function bargainText({ l, v, at, gd }) {
     return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : v.flip ? `£${flipTarget()}+ flip` : "Cheaper than Discogs"}</b> · cheaper than all
       ${num(v.forSale - 1)} copies for sale on Discogs, in any condition: the cheapest there is ${price(v.next)} plus postage${v.saving >= 0.01 ? `, so this one's ${Math.round(v.saving * 100)}% less` : ""}.
       ${ungraded(l) ? "It's second hand, and the webshop doesn't list its condition: look it over, it could be worn."
-        : `And it's ${l.condition.startsWith("New") ? "new" : name}.`}${resell}${wanted}${guide}${when}`;
+        : `And it's ${l.condition.startsWith("New") ? "new" : copyWords(l)}.`}${resell}${wanted}${guide}${when}`;
   }
   return html`<b class="deal good ${v.must ? "must-tag" : ""}">${v.must ? "Must buy" : "Cheapest on Discogs"}</b> · cheaper than the other
-    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${name}.${wanted}
+    ${num(v.forSale - 1)} copies for sale there, in any condition, and this one's ${copyWords(l)}.${wanted}
     Discogs doesn't tell apps what the others cost.${resell}${guide}${when}`;
 }
 
@@ -2149,22 +2362,25 @@ function drawBargains(force = false) {
   if (el.hidden || !$("#bz-list", el)) return;
   const h = hunt && hunt.scope === bz.scope ? hunt : null;
   const shop = bz.scope ? shops.get(bz.scope) : null;
-  const { below, cheapest, checked, must, flips, smaller } = bargainsFound();
+  const { below, cheapest, checked, must, flips, smaller, genres, unknownGenre, listed } = bargainsFound();
+  const genre = bargainGenre();
   const unchecked = bz.groups.length - checked;
   const money = moneySort();
   const target = flipTarget();
   const floor = Math.ceil(flipFloor(target));
   // Sorted by discount on the price guide: guides still to get (in the background).
   const guidesLeft = bargainSort() === "discount" && discountKnown(cheapest)
-    ? cheapest.filter((x) => gradeOf(x.l.condition) && !bz.guides.has(x.l.releaseId)).length : 0;
+    ? cheapest.filter((x) => copyGrade(x.l) && !bz.guides.has(x.l.releaseId)).length : 0;
   fillGuides();
+  fillGenres();
   const format = currentFormat();
 
+  const records = genre ? `${genre} records` : "Records";
   render($("#bz-scope", el), shop
-    ? html`<p class="muted">Records at <b>${shop.name}</b> ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
+    ? html`<p class="muted">${records} at <b>${shop.name}</b> ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
       : "that cost well below what they go for on Discogs, for their condition"}.
       <a href="#/bargains">All shops near you</a></p>`
-    : html`<p class="muted">Records in shops ${here ? "near you" : "you've linked"} ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
+    : html`<p class="muted">${records} in shops ${here ? "near you" : "you've linked"} ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
       : "that cost well below what they go for on Discogs, for their condition"}.</p>`);
 
   const label = !checked ? "Hunt for bargains" : unchecked ? "Keep hunting" : "Look for new stock";
@@ -2188,9 +2404,19 @@ function drawBargains(force = false) {
       <label for="bz-format" class="muted small">Format</label>
       <select id="bz-format" data-format class="${format !== "all" ? "on" : ""}">${formatChoices(bz.present, format).map(([k, name]) =>
         html`<option value="${k}" ${k === format ? html`selected` : ""}>${name}</option>`)}</select>
+    </div>` : ""}
+    ${bz.shops.length && (genres.size || genre) ? html`<div class="sortbar">
+      <label for="bz-genre" class="muted small">Genre</label>
+      <select id="bz-genre" data-bz-genre class="${genre ? "on" : ""}">
+        <option value="" ${genre ? "" : html`selected`}>All genres</option>
+        ${[...genres, ...(genre && !genres.has(genre) ? [[genre, 0]] : [])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([name, n]) => html`<option value="${name}" ${name === genre ? html`selected` : ""}>${name} (${n})</option>`)}
+      </select>
     </div>` : ""}`;
   const headSig = fmt(head);
-  if (headSig !== bz.head) $("#bz-head", el).innerHTML = bz.head = headSig;
+  // Not while you're picking from one of its menus (the counts change as a hunt finds bargains).
+  const picking = !force && document.activeElement?.closest?.("#bz-head select");
+  if (headSig !== bz.head && !picking) $("#bz-head", el).innerHTML = bz.head = headSig;
 
   const found = below.length + cheapest.length;
   const failed = bz.shops.filter((s) => huntFailed.has(s.key)).map((s) => `${s.name}: ${huntFailed.get(s.key)}`);
@@ -2233,7 +2459,9 @@ function drawBargains(force = false) {
   const showShop = bz.shops.length > 1;
   // Found during this hunt in the last couple of seconds: it glows (redraws keep it until it's done).
   const isNew = (item) => !!h && Date.now() - (bz.shown.get(`${item.l.seller}:${item.l.id}`) ?? Date.now()) < FRESH_MS;
+  const otherGenres = listed - unknownGenre - found; // bargains in other genres, when one's chosen
   const list = html`
+    ${genre && unknownGenre ? html`<p class="muted small"><span class="spinner"></span> Looking up the genre of ${plural(unknownGenre, "more bargain")}.</p>` : ""}
     ${below.length ? html`<section class="results">
       <h2>Well below the going rate <span class="count">${below.length}</span></h2>
       ${below.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
@@ -2249,7 +2477,9 @@ function drawBargains(force = false) {
           guidesLeft ? html` <span class="spinner"></span> Getting the price guide for ${plural(guidesLeft, "more bargain")}.` : ""}` : ""}</p>
       ${cheapest.slice(0, 100).map((item) => bargainRow(item, showShop, isNew(item)))}
     </section>` : ""}
-    ${found ? "" : h ? html`<p class="empty"><span class="spinner"></span> Hunting. Bargains show up here as they're found.</p>`
+    ${found || (genre && unknownGenre) ? "" : genre && otherGenres > 0 ? html`<p class="empty">No ${genre} bargains ${h ? "yet" : "among the records checked so far"}: ${plural(otherGenres, "bargain")} in other genres.<br>
+        <button type="button" class="link" data-act="all-genres">Show all genres</button></p>`
+      : h ? html`<p class="empty"><span class="spinner"></span> Hunting. Bargains show up here as they're found.</p>`
       : checked ? html`<p class="empty">${money ? `Nothing that could make £${target} among the records checked so far.${smaller ? ` ${plural(smaller, "bargain")} with less profit: Best first lists ${smaller === 1 ? "it" : "them"}.` : ""}`
         : "No bargains among the records checked so far."}</p>` : ""}`;
   const listSig = fmt(list);
@@ -2424,6 +2654,22 @@ async function addCounts(g, opts) {
   for (const item of need) item.l = { ...item.l, want: c.want, have: c.have };
 }
 
+/**
+ * A bargain's genres, for the Genre menu, as soon as it's found (so a must-buy outside the genre
+ * you've chosen doesn't pop up). One request, saved for months; webshop bargains got them with their
+ * counts. If it fails, fillGenres() tries again later: the price check stands.
+ */
+async function addGenres(g, opts) {
+  if (bz.genres.has(g.id)) return;
+  const m = bz.market.get(g.k);
+  if (!g.items.some((item) => listedBargain(bargainVerdict(item.l, m, flipTarget())))) return;
+  try {
+    bz.genres.set(g.id, await dg.releaseGenres(g.id, opts));
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+  }
+}
+
 /** The wantlist counts already saved for webshop records (no requests). */
 async function savedCounts() {
   const groups = bz.groups.filter((g) => g.items.some((item) => item.l.want == null && item.l.offDiscogs));
@@ -2452,6 +2698,7 @@ async function huntPrices(h) {
         const maxAge = stale ? dg.DAY_MS : KEEP_MS;
         bz.market.set(g.k, await dg.market(g.id, g.cur, { signal: h.ctrl.signal, priority: huntPriority, maxAge }));
         await addCounts(g, { signal: h.ctrl.signal, priority: huntPriority });
+        await addGenres(g, { signal: h.ctrl.signal, priority: huntPriority });
       } catch (err) {
         if (err.name === "AbortError") return;
         if (err.status === 401) {
@@ -2541,9 +2788,18 @@ $("#view-bargains").addEventListener("click", (e) => {
     tapCover(cover.dataset.play, bz.playTargets?.get(cover.dataset.play));
     return;
   }
+  if (e.target.closest("[data-act=all-genres]")) {
+    prefs.del("bargainGenre");
+    drawBargains(true);
+    huntBadge();
+    return;
+  }
   const row = e.target.closest("[data-listing]");
   const item = row && bz.byKey.get(row.dataset.listing);
-  if (item) showListing(item.l, { users: [], shopName: item.shop.name, target: bz.playTargets.get(row.dataset.listing) }, [], bargainText(item));
+  if (item) {
+    showListing(item.l, { users: [], shopName: item.shop.name, target: bz.playTargets.get(row.dataset.listing), genre: genreText(item.l) },
+      [], bargainText(item));
+  }
 });
 
 $("#view-bargains").addEventListener("change", (e) => {
@@ -2554,6 +2810,13 @@ $("#view-bargains").addEventListener("change", (e) => {
     // Most money checks other records, in another order.
     if (moneySort() !== was) refreshBargains();
     else drawBargains(true);
+    return;
+  }
+  if (e.target.matches("[data-bz-genre]")) {
+    if (e.target.value) prefs.set("bargainGenre", e.target.value);
+    else prefs.del("bargainGenre");
+    drawBargains(true); // genres only choose what's shown: the hunt checks every record
+    huntBadge();
     return;
   }
   if (e.target.matches("[data-bz-target]")) {

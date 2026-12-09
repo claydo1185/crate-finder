@@ -614,19 +614,107 @@ export async function releaseOf(l, { signal } = {}) {
   return release || null;
 }
 
+/** A release's genres hardly ever change: keep them for months. */
+const GENRES_KEEP_MS = 180 * 864e5;
+
+/**
+ * Read a release's page on Discogs, and save what's on it that the app uses: how many people want it
+ * and have it ({at, want, have}, under counts:) and its genres and styles ({at, genres, styles}, under
+ * genre:). One request for both.
+ */
+async function readRelease(releaseId, { signal, priority = false } = {}) {
+  let body;
+  try {
+    body = await request(`/releases/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
+  } catch (err) {
+    if (err.status !== 404) throw err;
+    body = {}; // a release Discogs removed: nothing to know
+  }
+  const c = body.community || {};
+  const counts = { at: Date.now(), want: c.want ?? 0, have: c.have ?? 0 };
+  const genres = { at: Date.now(), genres: body.genres || [], styles: body.styles || [] };
+  await idb.set(`counts:${releaseId}`, counts).catch(() => {});
+  await idb.set(`genre:${releaseId}`, genres).catch(() => {});
+  return { counts, genres };
+}
+
 /**
  * How many people want a release on Discogs, and how many have it: {at, want, have}, saved for a
  * week. Discogs' stock says this for its own listings; webshop records need asking (bargains only).
  */
-export async function releaseCounts(releaseId, { signal, priority = false } = {}) {
-  const key = `counts:${releaseId}`;
-  const hit = fresh(await idb.get(key).catch(() => null), 7 * DAY_MS);
-  if (hit) return hit;
-  const body = await request(`/releases/${encodeURIComponent(releaseId)}`, {}, { signal, priority });
-  const c = body.community || {};
-  const out = { at: Date.now(), want: c.want ?? 0, have: c.have ?? 0 };
-  await idb.set(key, out).catch(() => {});
-  return out;
+export async function releaseCounts(releaseId, opts = {}) {
+  const hit = fresh(await idb.get(`counts:${releaseId}`).catch(() => null), 7 * DAY_MS);
+  return hit || (await readRelease(releaseId, opts)).counts;
+}
+
+/**
+ * A release's genres and styles: {at, genres: ["Jazz", ...], styles: ["Hard Bop", ...]}, saved for
+ * months. Shops' stock doesn't say them, so this asks Discogs, one release at a time (bargains only).
+ */
+export async function releaseGenres(releaseId, opts = {}) {
+  const hit = fresh(await idb.get(`genre:${releaseId}`).catch(() => null), GENRES_KEEP_MS);
+  return hit || (await readRelease(releaseId, opts)).genres;
+}
+
+/** Saved genres for many releases at once (no requests): {genres, styles} or null for each, in order. */
+export async function cachedGenres(releaseIds) {
+  const saved = await idb.getMany(releaseIds.map((id) => `genre:${id}`)).catch(() => []);
+  return releaseIds.map((_, i) => fresh(saved[i], GENRES_KEEP_MS) || null);
+}
+
+// ---------------------------------------------------------------------------
+// Your wantlist on Discogs.
+
+const WANTS_FRESH_MS = 3600e3; // read it again after an hour: a few requests (100 records each)
+
+/** "3×Vinyl", "CD" */
+function formatName(formats) {
+  const f = (formats || [])[0];
+  if (!f?.name) return "";
+  const qty = Number(f.qty) || 1;
+  return `${qty > 1 ? `${qty}×` : ""}${f.name}`;
+}
+
+function compactWant(w) {
+  const b = w.basic_information || {};
+  const artists = b.artists || [];
+  const joined = artists.map((a, i) => `${a.anv || a.name}${i < artists.length - 1 ? (a.join === "," ? ", " : ` ${a.join || "&"} `) : ""}`).join("");
+  return {
+    id: b.id || w.id, master: b.master_id || null,
+    artist: joined.replace(/\s+/g, " ").trim(), names: artists.flatMap((a) => [a.name, a.anv]).filter(Boolean),
+    title: b.title || "", year: b.year || null, format: formatName(b.formats),
+    added: Date.parse(w.date_added || "") || 0,
+  };
+}
+
+/**
+ * Your Discogs wantlist: {at, wants: [{id (the release), master, artist, names, title, year, format,
+ * added}]}. Saved, and read again when it's over an hour old (or fresh: now). If Discogs can't be
+ * reached, the last one saved will do.
+ */
+export async function wantlist(username, { signal, fresh: now = false } = {}) {
+  const key = `wants:${username.toLowerCase()}`;
+  const cached = await idb.get(key).catch(() => null);
+  if (cached && !now && Date.now() - cached.at < WANTS_FRESH_MS) return cached;
+  try {
+    const wants = [];
+    for (let page = 1; ; page += 1) {
+      const body = await request(`/users/${encodeURIComponent(username)}/wants`, { per_page: PER_PAGE, page }, { signal, priority: true });
+      wants.push(...(body.wants || []).map(compactWant));
+      if (page >= (body.pagination?.pages || 1)) break;
+    }
+    const out = { at: Date.now(), wants };
+    await idb.set(key, out).catch(() => {});
+    return out;
+  } catch (err) {
+    if (cached && err.name !== "AbortError" && err.status !== 401) return cached;
+    throw err;
+  }
+}
+
+/** Read the wantlist again next time it's asked for. */
+export async function forgetWantlist(username) {
+  if (username) await idb.del(`wants:${username.toLowerCase()}`).catch(() => {});
 }
 
 /** Saved counts for many releases at once (no requests): {want, have} or null for each, in order. */

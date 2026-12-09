@@ -58,3 +58,16 @@ test("nothing to compare", () => {
   assert.equal(priceVerdict(eur(20), stats(20, 3, "USD")), null);
   assert.equal(priceVerdict(eur(20), undefined), null);
 });
+
+test("the sleeve counts too: a worn sleeve takes away what a great record adds", () => {
+  // Against a cheapest copy of A$45.58, A$75 is fair for a Near Mint copy (postage A$18, plus 40%), not a VG+ one (plus 15%).
+  const nm = "Near Mint (NM or M-)";
+  assert.equal(priceVerdict(aud(75), stats(45.58, 35, "AUD"), nm, "Near Mint (NM or M-)").level, "fair");
+  assert.equal(priceVerdict(aud(75), stats(45.58, 35, "AUD"), nm, "Generic").level, "fair"); // plain sleeves go by the record
+  const vgPlus = priceVerdict(aud(75), stats(45.58, 35, "AUD"), nm, "Very Good Plus (VG+)");
+  assert.equal(vgPlus.level, "high"); // NM record, VG+ sleeve: priced as a VG+ copy
+  assert.equal(priceVerdict(aud(66), stats(45.58, 35, "AUD"), nm, "Very Good Plus (VG+)").grade, "VG+");
+  assert.equal(priceVerdict(aud(75), stats(45.58, 35, "AUD"), nm, "Very Good (VG)").level, "high");
+  assert.equal(priceVerdict(aud(75), stats(45.58, 35, "AUD"), nm, "No Cover").level, "high");
+  assert.equal(priceVerdict(aud(75), stats(45.58, 35, "AUD"), "Very Good Plus (VG+)", "Mint (M)").level, "high"); // a better sleeve doesn't lift the record
+});

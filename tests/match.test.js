@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalize, cleanTitle, titleKey, artistParts, similarity, buildIndex, matchListing,
   matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain, sortBy, listingSortValue, SORTS,
-  FORMATS, formatKind, inFormat,
+  FORMATS, formatKind, inFormat, buildWantIndex, matchWant,
 } from "../js/match.js";
 import * as matchExports from "../js/match.js";
 
@@ -218,4 +218,28 @@ test("previews: duets and Discogs' artist spellings", () => {
   const r = [{ trackName: "Jackson", artistName: "Johnny Cash & June Carter", collectionName: "Carryin' On", previewUrl: "https://c/1" }];
   assert.equal(pickPreview(r, { song: "Jackson", artist: "June Carter" })?.url, "https://c/1");
   assert.equal(pickPreview(r, { song: "Jackson", artist: "Johnny Cash*" })?.url, "https://c/1");
+});
+
+test("wantlist: the pressing you want, and other pressings of the same record", () => {
+  const idx = buildWantIndex([
+    { id: 36995, artist: "Herbert", names: ["Matthew Herbert", "Herbert"], title: "Bodily Functions", year: 2001, format: "3×Vinyl" },
+    { id: 249504, artist: "Nirvana (2)", names: ["Nirvana (2)"], title: "Nevermind" },
+    { id: 777, artist: "Various", names: ["Various"], title: "Sound System Culture" },
+    { id: 888, artist: "Unknown Artist", names: ["Unknown Artist"], title: "Untitled" },
+  ]);
+  assert.equal(idx.size, 4);
+  const sure = matchWant({ releaseId: 36995, artist: "Herbert", title: "Bodily Functions" }, idx);
+  assert.equal(sure.exact, true);
+  assert.equal(sure.want.year, 2001);
+  // Another pressing: the shop lists it under the artist's full name, with an edition note.
+  const other = matchWant({ releaseId: 1, artist: "Matthew Herbert", title: "Bodily Functions (Remastered)" }, idx);
+  assert.equal(other.exact, false);
+  assert.equal(other.want.id, 36995);
+  assert.equal(matchWant({ releaseId: 2, artist: "Nirvana", title: "Nevermind" }, idx)?.exact, false); // Discogs' "(2)" goes
+  assert.equal(matchWant({ releaseId: 3, artist: "Herbert", title: "Around The House" }, idx), null); // another record
+  assert.equal(matchWant({ releaseId: 4, artist: "Someone Else", title: "Nevermind" }, idx), null); // same title, other artist
+  assert.equal(matchWant({ releaseId: 5, artist: "Various", title: "Sound System Culture" }, idx)?.exact, false);
+  assert.equal(matchWant({ releaseId: 6, artist: "Unknown Artist", title: "Untitled" }, idx), null); // every white label
+  assert.equal(matchWant({ releaseId: 888, artist: "Unknown Artist", title: "Untitled" }, idx)?.exact, true); // unless it's that one
+  assert.equal(matchWant({ releaseId: null, artist: "Nirvana", title: "Nevermind" }, idx)?.exact, false); // webshop, release not known yet
 });

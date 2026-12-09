@@ -23,14 +23,39 @@ export function gradeOf(condition) {
   return m ? m[1] : "";
 }
 
+/** Discogs' grades, best first. */
+export const GRADE_ORDER = ["M", "NM or M-", "VG+", "VG", "G+", "G", "F", "P"];
+/** A copy with no sleeve at all (see copyGrade()). */
+export const NO_COVER = "No Cover";
+
+/**
+ * A copy's grade for bargains: its record's, or its sleeve's when that's worse. Buyers on Discogs look
+ * at both, and a worn sleeve takes as much off what a copy sells for as a worn record. A generic sleeve,
+ * or one the shop didn't grade, leaves the record's grade (singles mostly came in plain sleeves).
+ * NO_COVER when the sleeve is missing, which is never good enough for a bargain. "" when the record
+ * isn't graded (webshops' second-hand records).
+ * l: a listing with condition (the record's) and sleeve, e.g. "Near Mint (NM or M-)", "Generic", "No Cover".
+ */
+export function copyGrade(l) {
+  const media = gradeOf(l?.condition);
+  if (!media) return "";
+  const sleeve = String(l?.sleeve || "").trim();
+  if (/^no cover$/i.test(sleeve)) return NO_COVER;
+  const rank = (g) => GRADE_ORDER.indexOf(g);
+  const s = gradeOf(sleeve);
+  return rank(media) >= 0 && rank(s) > rank(media) ? s : media;
+}
+
 /**
  * price: the shop's {value, currency}. stats: {lowest: {value, currency} | null, forSale}.
- * condition: the shop copy's record condition, e.g. "Mint (M)".
+ * condition and sleeve: the shop copy's record and sleeve conditions, e.g. "Mint (M)", "Generic". The
+ * copy's condition is the worse of the two (see copyGrade()): a worn sleeve takes away what a great
+ * record adds.
  * Returns {level, lowest, forSale, grade} with level "good" (no cheaper copy on Discogs), "fair"
  * (cheaper online, but not by more than the postage plus what this copy's better condition is worth)
  * or "high". grade is set when the condition made the difference. Null when there's nothing to compare.
  */
-export function priceVerdict(price, stats, condition = "") {
+export function priceVerdict(price, stats, condition = "", sleeve = "") {
   const p = price?.value;
   const low = stats?.lowest?.value;
   if (p == null || low == null || stats.lowest.currency !== price.currency) return null;
@@ -39,7 +64,7 @@ export function priceVerdict(price, stats, condition = "") {
   // Prices are converted between currencies, so the shop's own copy may come back a little off.
   if (diff <= Math.max(0.5, low * 0.02)) return { level: "good", ...out };
   const postage = POSTAGE[price.currency] ?? low * 0.15;
-  const grade = gradeOf(condition);
+  const grade = copyGrade({ condition, sleeve });
   const premium = low * (CONDITION_PREMIUM[grade] || 0);
   const level = diff <= postage + premium ? "fair" : "high";
   return { level, ...out, grade: premium && diff > postage ? grade : "" };
@@ -100,7 +125,7 @@ export function huntScore(l, grades = HUNT_GRADES) {
   // Webshop records don't come with wantlist counts (want is null): every one in great shape is worth a look.
   const unknown = l?.want == null && l?.offDiscogs;
   const wanted = unknown || l?.want >= MIN_WANTS || (l?.want >= RARE_WANTS && l.want > (l.have || 0));
-  const graded = grades.has(gradeOf(l?.condition));
+  const graded = grades.has(copyGrade(l)); // the record and its sleeve
   if (!l?.releaseId || !(p > 0) || !wanted || !(graded || ungraded(l))) return 0;
   const demand = unknown ? 1 : (l.want * l.want) / Math.max(l.want, l.have || 0); // wants, less for records everyone has
   const cost = p / (POSTAGE[l.price.currency] ?? 10); // in "postages", so currencies compare
@@ -181,6 +206,7 @@ export function moneyOrder(a, b) {
 
 /**
  * Is this copy a bargain? market: {guide: {byGrade: {"Mint (M)": {value, currency}, ...}}, stats}.
+ * The copy's condition is its record's or its sleeve's, whichever is worse (see copyGrade()).
  * guide is Discogs' price guide (what a copy in each condition goes for, from past sales, in your
  * Discogs currency); stats is the cheapest copy for sale now, in any condition (includes this one).
  * Returns null, or
@@ -203,7 +229,7 @@ export function moneyOrder(a, b) {
 export function bargainVerdict(l, market, targetGBP = FLIP_TARGET) {
   const p = l?.price;
   if (p?.value == null || !market) return null;
-  const grade = gradeOf(l.condition);
+  const grade = copyGrade(l);
   const byGrade = market.guide?.byGrade || {};
   const ref = byGrade[Object.keys(byGrade).find((k) => gradeOf(k) === grade)];
   if (ref?.value > 0) {
@@ -255,8 +281,9 @@ export function discount(l, stats) {
  * How far under Discogs' price guide for its condition a copy is, for sorting bargains by "Biggest
  * discount": {guide, saving}, guide being what the guide says a copy in this condition goes for, in
  * the copy's currency, and saving a share (0.6 = 60% under; below 0 when it costs more). Or
- * {guide: null, saving: null} when it isn't known: no guide for its condition, no grade (webshops'
- * second-hand records), or no way to price it in the guide's currency.
+ * {guide: null, saving: null} when it isn't known: no guide for its condition (the record's or the
+ * sleeve's, whichever is worse), no grade (webshops' second-hand records), or no way to price it in
+ * the guide's currency.
  * guide: {byGrade: {"Mint (M)": {value, currency}, ...}}, in your Discogs currency. Discogs listings
  * say what they cost in it (l.mine); for others, rate: how many of the guide's currency one of the
  * copy's is worth.
@@ -266,7 +293,7 @@ export function discount(l, stats) {
 export function guideDiscount(l, guide, rate = null) {
   const none = { guide: null, saving: null };
   const p = l?.price;
-  const grade = gradeOf(l?.condition);
+  const grade = copyGrade(l); // the record and its sleeve
   const byGrade = guide?.byGrade || {};
   const ref = byGrade[Object.keys(byGrade).find((k) => gradeOf(k) === grade)];
   if (!grade || !(ref?.value > 0) || !(p?.value > 0)) return none;

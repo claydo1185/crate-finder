@@ -27,6 +27,12 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      from that playlist the shop has; playlists with only artist matches have no number. You can
      slide and tap them while the shop's stock is still loading: once you've touched them they stay
      in place, and new matches wait until your finger is off the screen.
+   - **Wantlist**: **Include** (where it starts) also looks the shop's records up on your Discogs
+     wantlist: **On your wantlist** shows the pressings you want first, then other pressings of the same
+     record (same artist and title), saying which pressing your wantlist has. The **♥ Wantlist** chip
+     shows only those. **Leave out** hides them; your choice is remembered for every shop. The wantlist
+     is read from Discogs (a request per 100 records) and kept for an hour; ↻ reads it again. With
+     **Recently added**, wantlist records sort by when you added them to your wantlist.
    - **Format**: vinyl (or just LP, 12", 10" or 7"), CD, cassette, or other formats (78s, DVDs and
      so on). Your choice is remembered for every shop.
    - **Sort by** recently added (when you added the song on Spotify), cost, year released (the year
@@ -44,7 +50,10 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition, and
      that's often a well-played one. So a copy can cost
      more and still be fair: by the postage you'd pay online, plus up to 60% for Mint, 40% for Near
-     Mint or 15% for VG+. The card says what the cheapest copy costs, and when the condition made it fair.
+     Mint or 15% for VG+. Condition means the record and its sleeve, whichever is worse: a Near Mint
+     record in a VG+ sleeve gets the VG+ allowance, and one with no cover gets none (a generic or
+     ungraded sleeve goes by the record). The card says what the cheapest copy costs, and when the
+     condition made it fair, or the sleeve made it pricey.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
    has, with the best bet first. It shows the last counts straight away, and only reads a shop's stock
    again when it, your playlists or the format have changed. **Check all shops near you** (within 30 km) reads each shop's stock
@@ -71,8 +80,17 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
    must-buy pops up as a message. If Discogs asks for a pause or the connection drops, the hunt waits
    (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
+   - **Condition means the record and its sleeve**: a copy counts as the worse of the two, since buyers
+     on Discogs look at both. A Near Mint record in a VG+ sleeve is a VG+ copy; one in a VG sleeve, or
+     with no cover, isn't a bargain at all, and the hunt doesn't spend a price check on it. A generic
+     sleeve, or one the shop didn't grade, goes by the record (singles mostly came in plain sleeves).
+     Bargains show both grades under the price ("NM/VG+") and on the card.
+   - **Genre**: show only bargains in one genre (Jazz, Electronic, Rock…), with how many each has. Shops'
+     stock doesn't say a record's genre, so the app asks Discogs for each bargain's (one request, kept for
+     six months): a hunt does it as it finds them. The hunt still checks every genre; the menu chooses what's
+     shown, the Bargains tab's count and must-buy messages included.
    - **Must buy**: the whole card turns bright yellow, and in Best first must-buys come first. That's a
-     Mint or Near Mint copy that's the cheapest on Discogs, of a record at least 50 people want, and at
+     Mint or Near Mint copy (record and sleeve) that's the cheapest on Discogs, of a record at least 50 people want, and at
      least two thirds as many want as have (so it's scarce for how wanted it is). Half as many is
      enough when it's the cheapest of 20 or more copies (records with lots for sale are ones lots of
      people have, jazz especially). A VG+ copy counts too when more people want the record than have it.
@@ -177,7 +195,7 @@ included in `vendor/` (BSD-2-Clause).
 index.html            page shell
 css/app.css           styles (light and dark)
 js/app.js             screens: map, shop card, results, my shops, settings
-js/match.js           matching Discogs listings to playlist songs (pure, tested)
+js/match.js           matching Discogs listings to playlist songs and your wantlist (pure, tested)
 js/price.js           "is this a good price?", bargains, must-buys and resale profit (pure, tested)
 js/discogs.js         Discogs API and webshops: stock, users, rate limiting
 js/commonground.js    reading Common Ground webshop pages (pure, tested)

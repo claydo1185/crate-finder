@@ -237,6 +237,48 @@ export function summarize(result) {
 }
 
 // ---------------------------------------------------------------------------
+// Your Discogs wantlist
+
+/**
+ * Your Discogs wantlist, for looking up a shop's records. wants: [{id, artist, names, title, ...}]: id is
+ * the release (pressing) you want, artist as Discogs shows it, names: each artist's name and the name
+ * the release credits them by. A shop's copy of that release is a sure match; another pressing of the
+ * same record (same artist and title) is worth showing too.
+ */
+export function buildWantIndex(wants) {
+  const byRelease = new Map();
+  const byTitle = new Map(); // title key -> [{w, artists: normalized names}]
+  for (const w of wants || []) {
+    if (w.id) byRelease.set(Number(w.id), w);
+    const tk = titleKey(w.title);
+    if (!tk) continue;
+    const artists = new Set([w.artist, ...(w.names || [])].flatMap(artistParts).map(normalize).filter(Boolean));
+    if (!byTitle.has(tk)) byTitle.set(tk, []);
+    byTitle.get(tk).push({ w, artists });
+  }
+  return { byRelease, byTitle, size: (wants || []).length };
+}
+
+/**
+ * Is this shop listing on your wantlist? {want, exact}: exact when it's the very pressing you want,
+ * else another pressing of it (same artist and title). Null when it isn't.
+ */
+export function matchWant(listing, idx) {
+  const exact = listing.releaseId ? idx.byRelease.get(Number(listing.releaseId)) : null;
+  if (exact) return { want: exact, exact: true };
+  const list = idx.byTitle.get(titleKey(listing.title));
+  if (!list) return null;
+  const parts = artistParts(listing.artist).map(normalize).filter((p, i) => p && (i === 0 || p.length >= 3));
+  // "Unknown Artist - Untitled" says nothing; compilations ("Various") go by their title.
+  const whole = parts[0] || "";
+  if (!whole || (NON_ARTISTS.has(whole) && whole !== "various" && whole !== "various artists")) return null;
+  for (const { w, artists } of list) {
+    if (parts.some((p) => artists.has(p))) return { want: w, exact: false };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Sorting results
 
 /** The ways to sort, with their natural direction (newest, cheapest and A–Z first). */

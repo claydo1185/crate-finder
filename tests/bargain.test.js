@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   bargainVerdict, huntScore, discount, ungraded, guideDiscount, CHEAPEST_GRADES, flipOf, couldFlip, moneyOrder, inGBP, flipFloor,
+  copyGrade, NO_COVER,
 } from "../js/price.js";
 
 const aud = (value) => ({ value, currency: "AUD" });
@@ -228,4 +229,37 @@ test("Most money: known flips, most profit first; then possible ones, dearest fi
   const cheaper = item(listing(aud(70), "Mint (M)"), stats(70, 9));
   const order = [small, cheaper, flip, dear, big].sort(moneyOrder);
   assert.deepEqual(order, [big, flip, dear, cheaper, small]);
+});
+
+test("a copy's grade is its record's or its sleeve's, whichever is worse", () => {
+  const nm = "Near Mint (NM or M-)";
+  assert.equal(copyGrade({ condition: nm, sleeve: "Very Good Plus (VG+)" }), "VG+");
+  assert.equal(copyGrade({ condition: "Very Good Plus (VG+)", sleeve: "Mint (M)" }), "VG+"); // a better sleeve doesn't lift the record
+  assert.equal(copyGrade({ condition: nm, sleeve: "Generic" }), "NM or M-"); // singles mostly came in plain sleeves
+  assert.equal(copyGrade({ condition: nm, sleeve: "Not Graded" }), "NM or M-");
+  assert.equal(copyGrade({ condition: nm, sleeve: "" }), "NM or M-");
+  assert.equal(copyGrade({ condition: nm, sleeve: "No Cover" }), NO_COVER);
+  assert.equal(copyGrade({ condition: "Second hand", sleeve: "" }), ""); // webshops don't grade second-hand records
+  assert.equal(copyGrade({ condition: "New (M)", sleeve: "" }), "M");
+});
+
+test("bargains weigh the sleeve: a worn or missing cover is no bargain, and a VG+ one is a VG+ copy", () => {
+  const nm = (sleeve, extra = {}) => listing(aud(19.95), "Near Mint (NM or M-)", { sleeve, want: 120, have: 150, ...extra });
+  assert.equal(bargainVerdict(nm("Near Mint (NM or M-)"), stats(19.95, 11)).must, true); // NM all round, 120 want / 150 have
+  const vgPlus = bargainVerdict(nm("Very Good Plus (VG+)"), stats(19.95, 11));
+  assert.equal(vgPlus.grade, "VG+");
+  assert.equal(vgPlus.must, false); // a VG+ copy needs more people to want it than have it
+  assert.equal(bargainVerdict(nm("Very Good (VG)"), stats(19.95, 11)), null); // worn sleeve
+  assert.equal(bargainVerdict(nm("No Cover"), stats(19.95, 11)), null);
+  assert.equal(bargainVerdict(nm("Generic"), stats(19.95, 11)).grade, "NM or M-");
+  // Hunts skip them, so no price check is spent on them.
+  assert.equal(huntScore(nm("Good Plus (G+)"), CHEAPEST_GRADES), 0);
+  assert.ok(huntScore(nm("Generic"), CHEAPEST_GRADES) > 0);
+});
+
+test("the price guide is read at the worse of the record's and the sleeve's grade", () => {
+  const g = guide({ "Near Mint (NM or M-)": aud(60), "Very Good (VG)": aud(30) });
+  const copy = listing(aud(25), "Near Mint (NM or M-)", { sleeve: "Very Good (VG)" });
+  assert.equal(bargainVerdict(copy, g), null); // 58% off a NM copy, but it's a VG copy: 17% off
+  assert.equal(Math.round(guideDiscount(copy, g.guide).saving * 100), 17);
 });
