@@ -107,6 +107,78 @@ export function huntScore(l, grades = HUNT_GRADES) {
   return ((graded ? 1 : UNGRADED_WEIGHT) * demand) / Math.max(cost, 0.1);
 }
 
+// ---------------------------------------------------------------------------
+// Flips: what you'd make buying a bargain and selling it on Discogs.
+
+/** Selling on Discogs costs about this share of the price: its 9% selling fee, and about 3% to take the payment. */
+export const SELL_FEES = 0.12;
+/** The profit worth a trip, in pounds, unless you pick another. */
+export const FLIP_TARGET = 50;
+export const FLIP_TARGETS = [20, 50, 100, 200];
+/**
+ * About how many of each currency a pound buys, to put the target in a shop's currency (December 2026:
+ * AUD and SEK from Discogs' own conversion, the others rounded). Near enough for a target.
+ */
+export const PER_GBP = {
+  GBP: 1, EUR: 1.15, USD: 1.33, CAD: 1.85, AUD: 1.97, NZD: 2.25, JPY: 205, CHF: 1.07, MXN: 24, BRL: 7.2, SEK: 13.4, ZAR: 23.5,
+};
+/**
+ * When a Discogs shop's copy is the cheapest, Discogs doesn't say what the next copy costs. Making the
+ * target needs the next one to cost at least `need`: more than this many times the copy's price is a
+ * long shot, so a hunt for money doesn't check those (and they aren't shown as possible flips).
+ */
+export const LONG_SHOT = 3;
+
+/** The least a Discogs shop's copy can cost, in pounds, and still be worth checking for the target (see couldFlip()). */
+export const flipFloor = (targetGBP = FLIP_TARGET) => targetGBP / (LONG_SHOT * (1 - SELL_FEES) - 1);
+
+/** A price in pounds, roughly; null for a currency PER_GBP doesn't know. */
+export function inGBP(p) {
+  const rate = PER_GBP[p?.currency];
+  return rate && p.value != null ? p.value / rate : null;
+}
+
+/**
+ * The money in a copy if you resold it on Discogs, in the copy's currency, after Discogs' fees:
+ * {profit, need, target, flip}. next: the next cheapest copy on Discogs, when that's known (for a
+ * webshop's copy, Discogs' cheapest is someone else's). targetGBP: the profit you're after, in pounds.
+ *   profit: what you'd make selling at the next copy's price (you'd sell at once), or null if unknown;
+ *   need: what the next copy has to cost for you to make the target;
+ *   flip: the profit is known, and it's the target or more.
+ * Null for a currency PER_GBP doesn't know.
+ */
+export function flipOf(l, next, targetGBP = FLIP_TARGET) {
+  const p = l?.price;
+  const rate = PER_GBP[p?.currency];
+  if (!(p?.value > 0) || !rate) return null;
+  const target = targetGBP * rate;
+  const keep = 1 - SELL_FEES;
+  const profit = next?.value > 0 && next.currency === p.currency ? next.value * keep - p.value : null;
+  return { profit, need: (p.value + target) / keep, target, flip: profit != null && profit >= target };
+}
+
+/**
+ * Worth checking when you're after money? A webshop's copy always is: the check says exactly how much
+ * cheaper it is than Discogs. A Discogs shop's copy, only when the next copy needn't cost over
+ * LONG_SHOT times as much for you to make the target (so dearer records: for £50, about £31 or more).
+ */
+export function couldFlip(l, targetGBP = FLIP_TARGET) {
+  if (l?.offDiscogs) return true;
+  const m = flipOf(l, null, targetGBP);
+  return !!m && m.need <= LONG_SHOT * l.price.value;
+}
+
+/**
+ * The order for "Most money": known flips first, most profit first; then copies that could make it
+ * (the cheapest on Discogs, next price unknown), dearest first, since they need the smallest jump;
+ * then known smaller profits. a, b: {l, v} with v from bargainVerdict.
+ */
+export function moneyOrder(a, b) {
+  const tier = (x) => (x.v.flip ? 0 : x.v.profit == null ? 1 : 2);
+  const gbp = (x) => (tier(x) === 1 ? inGBP(x.l.price) : inGBP({ value: x.v.profit, currency: x.l.price.currency })) ?? -Infinity;
+  return tier(a) - tier(b) || gbp(b) - gbp(a);
+}
+
 /**
  * Is this copy a bargain? market: {guide: {byGrade: {"Mint (M)": {value, currency}, ...}}, stats}.
  * guide is Discogs' price guide (what a copy in each condition goes for, from past sales, in your
@@ -122,9 +194,13 @@ export function huntScore(l, grades = HUNT_GRADES) {
  * must: too good to leave. At least MUST_BUY_SHARE under the going rate; or (no guide) a Mint or
  *   Near Mint copy that's the cheapest on Discogs, of a record at least MUST_BUY_WANTS people want,
  *   and at least two thirds as many want as have (so copies sell), or half as many when it's the
- *   cheapest of 20 or more; or a VG+ one of a record more people want than have.
+ *   cheapest of 20 or more; or a VG+ one of a record more people want than have; or a graded copy
+ *   you'd make the target on (a flip), of a record at least MIN_WANTS people want (or not known yet).
+ * "cheapest" verdicts also say what it's worth reselling (see flipOf(), for targetGBP in pounds):
+ *   profit (known for webshop copies, else null), need, and flip. A webshop copy that's a flip is a
+ *   bargain however few copies Discogs has: how much cheaper it is, is known.
  */
-export function bargainVerdict(l, market) {
+export function bargainVerdict(l, market, targetGBP = FLIP_TARGET) {
   const p = l?.price;
   if (p?.value == null || !market) return null;
   const grade = gradeOf(l.condition);
@@ -146,13 +222,19 @@ export function bargainVerdict(l, market) {
   const cheapest = p.value - low.value <= Math.max(0.5, low.value * 0.02); // currency rounding
   // Copies for sale, this one included: Discogs counts a Discogs shop's own copy, not a webshop's.
   const copies = (s.forSale || 0) + (l.offDiscogs ? 1 : 0);
-  if (!cheapest || !(CHEAPEST_GRADES.has(grade) || ungraded(l)) || !(copies >= CHEAPEST_MIN_FOR_SALE)) return null;
+  const { next, saving } = discount(l, s);
+  const money = flipOf(l, next, targetGBP);
+  const enough = copies >= CHEAPEST_MIN_FOR_SALE || (money?.flip && copies >= 2);
+  if (!cheapest || !(CHEAPEST_GRADES.has(grade) || ungraded(l)) || !enough) return null;
   const have = l.have || 0;
   const demand = grade === "VG+" ? l.want > have
     : l.want >= (copies >= MUST_BUY_FOR_SALE ? MUST_BUY_MANY_DEMAND : MUST_BUY_DEMAND) * have;
-  const must = grade !== "" && l.want >= MUST_BUY_WANTS && demand;
-  const { next, saving } = discount(l, s);
-  return { kind: "cheapest", forSale: copies, grade, must, next, saving };
+  const sells = l.want == null || l.want >= MIN_WANTS;
+  const must = grade !== "" && ((l.want >= MUST_BUY_WANTS && demand) || (!!money?.flip && sells));
+  return {
+    kind: "cheapest", forSale: copies, grade, must, next, saving,
+    profit: money?.profit ?? null, need: money?.need ?? null, flip: !!money?.flip,
+  };
 }
 
 /**

@@ -570,6 +570,8 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .dialog dd.big { font-size: 1.3rem; font-weight: 700; }
 .dialog .notes { color: var(--muted); font-style: italic; }
 .dialog h3 { font-size: 1rem; margin: 6px 0; }
+.dialog .market { margin: 10px 0 0; text-align: center; line-height: 1.8; }
+.dialog .market a { white-space: nowrap; }
 .copies { list-style: none; padding: 0; margin: 0 0 14px; }
 .copies a { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
 .copies .muted { margin-left: auto; font-size: 0.8rem; }

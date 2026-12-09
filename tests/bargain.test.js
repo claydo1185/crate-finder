@@ -1,12 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bargainVerdict, huntScore, discount, ungraded, guideDiscount, CHEAPEST_GRADES } from "../js/price.js";
+import {
+  bargainVerdict, huntScore, discount, ungraded, guideDiscount, CHEAPEST_GRADES, flipOf, couldFlip, moneyOrder, inGBP, flipFloor,
+} from "../js/price.js";
 
 const aud = (value) => ({ value, currency: "AUD" });
 const gbp = (value) => ({ value, currency: "GBP" });
 const listing = (price, condition, extra = {}) => ({ releaseId: 1, price, condition, want: 100, have: 50, ...extra });
 const guide = (byGrade) => ({ guide: { byGrade } });
 const stats = (value, forSale, currency = "AUD") => ({ stats: { lowest: { value, currency }, forSale } });
+/** The verdict's fields that say what kind of bargain it is (not what it's worth reselling). */
+const kindOf = (v) => v && { kind: v.kind, forSale: v.forSale, grade: v.grade, must: v.must, next: v.next, saving: v.saving };
 
 test("well below the price guide for its condition", () => {
   const v = bargainVerdict(listing(aud(20), "Near Mint (NM or M-)"), guide({ "Near Mint (NM or M-)": aud(40), "Very Good (VG)": aud(15) }));
@@ -36,7 +40,7 @@ test("guide in your Discogs currency, shop in another", () => {
 });
 
 test("without the guide: the cheapest of many copies, in great condition", () => {
-  assert.deepEqual(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 60, have: 80 }), stats(19.95, 11)),
+  assert.deepEqual(kindOf(bargainVerdict(listing(aud(19.95), "Very Good Plus (VG+)", { want: 60, have: 80 }), stats(19.95, 11))),
     { kind: "cheapest", forSale: 11, grade: "VG+", must: false, next: null, saving: null }); // what the next copy costs isn't known
   assert.equal(bargainVerdict(listing(aud(19.95), "Very Good (VG)"), stats(19.95, 11)), null); // worn
   assert.equal(bargainVerdict(listing(aud(19.95), "Mint (M)"), stats(19.95, 2)), null); // few to beat
@@ -115,7 +119,7 @@ test("webshop copies become must-buys once Discogs' wantlist counts are in", () 
 
 test("webshop second-hand copies: bargains, condition not listed, never must-buys", () => {
   const v = bargainVerdict(webshop(aud(30), "Second hand"), stats(40, 9));
-  assert.deepEqual(v, { kind: "cheapest", forSale: 10, grade: "", must: false, next: aud(40), saving: 0.25 });
+  assert.deepEqual(kindOf(v), { kind: "cheapest", forSale: 10, grade: "", must: false, next: aud(40), saving: 0.25 });
   assert.equal(bargainVerdict(webshop(aud(30), "Second hand", { want: 900, have: 100 }), stats(40, 30)).must, false);
   assert.equal(bargainVerdict(webshop(aud(45), "Second hand"), stats(40, 9)), null); // dearer
   assert.ok(ungraded(webshop(aud(30), "Second hand")));
@@ -160,4 +164,68 @@ test("discount on the price guide: by condition, in the guide's currency", () =>
   assert.equal(guideDiscount({ price: sek(100), condition: "Mint (M)" }, null).saving, null);
   // Dearer than the guide: a negative discount, so it sorts last.
   assert.ok(guideDiscount({ price: sek(500), condition: "Mint (M)" }, g).saving < 0);
+});
+
+// Flips: what you'd make reselling a bargain on Discogs, after its fees (about 12%). £50 is about A$98.50.
+const near = (a, b) => Math.abs(a - b) < 0.01;
+
+test("flip money: profit when the next copy is known, what it would need when it isn't", () => {
+  const known = flipOf(webshop(aud(40)), aud(200)); // sells for A$200: A$176 after fees
+  assert.ok(near(known.profit, 136));
+  assert.ok(near(known.target, 98.5));
+  assert.equal(known.flip, true);
+  assert.ok(near(known.need, (40 + 98.5) / 0.88)); // the next copy would need to be about A$157
+  const short = flipOf(webshop(aud(40)), aud(150)); // A$92 profit: under £50
+  assert.equal(short.flip, false);
+  const unknown = flipOf(listing(gbp(30), "Mint (M)"), null);
+  assert.equal(unknown.profit, null);
+  assert.equal(unknown.flip, false);
+  assert.ok(near(unknown.need, 80 / 0.88)); // £50 profit if it sells for about £91
+  assert.equal(flipOf(listing(gbp(30), "Mint (M)"), null, 100).need, 130 / 0.88); // a £100 target
+  assert.equal(flipOf(listing({ value: 30, currency: "XYZ" }, "Mint (M)"), null), null); // a currency it can't convert
+  assert.equal(flipOf(webshop(aud(40)), gbp(200)).profit, null); // the next copy in another currency
+  assert.equal(Math.round(inGBP(aud(197))), 100);
+});
+
+test("a webshop copy you'd make £50 on is a bargain however few copies Discogs has", () => {
+  const v = bargainVerdict(webshop(aud(40)), stats(200, 2)); // 2 on Discogs, the cheapest A$200
+  assert.equal(v.kind, "cheapest");
+  assert.equal(v.flip, true);
+  assert.ok(near(v.profit, 136));
+  assert.equal(v.must, true); // wantlist counts not in yet: a flip is a must-buy
+  assert.equal(bargainVerdict(webshop(aud(40)), stats(150, 2)), null); // only A$92 profit, and too few copies to say much
+  assert.equal(bargainVerdict(webshop(aud(40)), stats(200, 0)), null); // none on Discogs: nothing to sell against
+  // Once the counts are in, it needs a few people to want it, or it may not sell.
+  assert.equal(bargainVerdict(webshop(aud(40), "New (M)", { want: 4, have: 30 }), stats(200, 2)).must, false);
+  assert.equal(bargainVerdict(webshop(aud(40), "New (M)", { want: 25, have: 300 }), stats(200, 2)).must, true);
+  // Second hand, condition not listed: a flip if it's in good shape, so never a must-buy.
+  const used = bargainVerdict(webshop(aud(40), "Second hand"), stats(200, 2));
+  assert.deepEqual([used.flip, used.must], [true, false]);
+  // A Discogs shop's copy: what the next copy costs isn't known, so it's never a known flip.
+  const dg = bargainVerdict(listing(aud(80), "Near Mint (NM or M-)", { want: 20, have: 90 }), stats(80, 7));
+  assert.deepEqual([dg.flip, dg.profit, dg.must], [false, null, false]);
+  assert.ok(near(dg.need, (80 + 98.5) / 0.88));
+  assert.equal(bargainVerdict(listing(aud(80), "Near Mint (NM or M-)"), stats(80, 3)), null); // still needs 5 copies
+});
+
+test("a hunt for money checks webshop copies, and Discogs shops' copies dear enough to make it", () => {
+  assert.equal(couldFlip(listing(aud(40), "Mint (M)")), false); // would need the next at A$157, almost 4 times as much
+  assert.equal(couldFlip(listing(aud(70), "Mint (M)")), true); // A$191: under 3 times
+  assert.equal(couldFlip(listing(gbp(30), "Mint (M)")), false); // for £50, about £31 and up
+  assert.equal(couldFlip(listing(gbp(32), "Mint (M)")), true);
+  assert.equal(couldFlip(listing(gbp(15), "Mint (M)"), 20), true); // a £20 target: £15 is enough
+  assert.equal(couldFlip(webshop(aud(5))), true); // a webshop copy: the check says exactly
+  assert.equal(Math.round(flipFloor(50)), 30); // what the list says: "£31 or more"
+  assert.ok(couldFlip(listing(gbp(Math.ceil(flipFloor(50))), "Mint (M)")) && !couldFlip(listing(gbp(30), "Mint (M)")));
+});
+
+test("Most money: known flips, most profit first; then possible ones, dearest first; then small profits", () => {
+  const item = (l, s) => ({ l, v: bargainVerdict(l, s) });
+  const big = item(webshop(aud(40)), stats(300, 6)); // A$224 profit
+  const flip = item(webshop(aud(40)), stats(200, 6)); // A$136
+  const small = item(webshop(aud(40)), stats(60, 6)); // A$12.80
+  const dear = item(listing(aud(150), "Mint (M)"), stats(150, 9)); // next price unknown
+  const cheaper = item(listing(aud(70), "Mint (M)"), stats(70, 9));
+  const order = [small, cheaper, flip, dear, big].sort(moneyOrder);
+  assert.deepEqual(order, [big, flip, dear, cheaper, small]);
 });

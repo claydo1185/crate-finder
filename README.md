@@ -51,19 +51,21 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
-5. **Bargains.** Finds records in shops near you that are cheaper than every other copy for sale on
-   Discogs, in great condition. Tap **Hunt for bargains**: the app reads each shop's stock, nearest first, and
-   while it does, checks the prices of the records most likely to be bargains. Discogs only gives prices
-   one record at a time (about one a second), so the order matters: it checks the copies listed longest
-   ago first (their prices are the likeliest to be out of date), then the most wanted on Discogs, then
-   the cheapest. Rare records (more people want them than have them) get a look too. Bargains show up
+5. **Bargains.** Finds records in shops near you that you could resell on Discogs for £50 or more profit
+   (**Most money**, where it starts), or that are cheaper than every other copy for sale on Discogs, in
+   great condition (**Best first**). Tap **Hunt for bargains**: the app reads each shop's stock, nearest
+   first, and while it does, checks the prices of the records most likely to be bargains. Discogs only
+   gives prices one record at a time (about one a second), so the order matters. Most money checks only
+   records that could make the profit, dearest first (see below). Best first checks the copies listed
+   longest ago first (their prices are the likeliest to be out of date), then the most wanted on
+   Discogs, then the cheapest; rare records (more people want them than have them) get a look too. Bargains show up
    as they're found, and the hunt keeps going
    until every record worth a look is checked, or you tap **Stop hunting**; **Keep hunting** carries on
    later. It also carries on while you use the rest of the app, going after whatever you're doing there:
    the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
    must-buy pops up as a message. If Discogs asks for a pause or the connection drops, the hunt waits
    (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
-   - **Must buy**: the whole card turns bright yellow, and must-buys come first. That's a
+   - **Must buy**: the whole card turns bright yellow, and in Best first must-buys come first. That's a
      Mint or Near Mint copy that's the cheapest on Discogs, of a record at least 50 people want, and at
      least two thirds as many want as have (so it's scarce for how wanted it is). Half as many is
      enough when it's the cheapest of 20 or more copies (records with lots for sale are ones lots of
@@ -73,6 +75,24 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      say how much cheaper. A webshop's copy isn't on Discogs, so for those it can: "12% less", and the
      next cheapest price. Webshops don't grade second-hand records: those are marked **Condition not
      listed**.
+   - **Sort by: Most money** (where Bargains starts) is for records you could resell for a profit (£50 or
+     more, or pick £20, £100 or £200). The hunt checks only records that could make it, dearest first, and
+     the list has two parts:
+     - **£50+ profit**: cheaper than every copy on Discogs by enough to make the target selling it there,
+       after Discogs' fees (about 12%: its 9% selling fee and about 3% to take the payment). Only shops'
+       own webshops can show this, because their copies aren't on Discogs, so Discogs' cheapest is someone
+       else's. These are must-buys when at least 10 people want the record (or the count isn't in yet).
+     - **Could make £50**: a Discogs shop's copy that's the cheapest on Discogs, priced at £31 or more.
+       Discogs doesn't tell apps what the next copy costs, so each says what it would need to cost
+       ("£50 if the next is A$191+"). Cheaper copies would need the next to cost over three times as
+       much, which is a long shot, so the hunt skips them. Tap one, then **Check on Discogs**: the copies
+       for sale, cheapest first, and the release page, whose statistics say what copies have sold for.
+       (Neither is in Discogs' API.) At 19th Nervous Breakdown that's 46 records to check instead of 384.
+     Amounts in other currencies show about how much they are in pounds (a fixed rate, December 2026).
+   - **Why can't it say what a Discogs shop's copy would sell for?** Discogs' API has no sold prices, and
+     its price guide is no help: on 15 records tested at 19th Nervous Breakdown, the cheapest copy for
+     sale was anywhere from 16% to 99% of the guide (The Cab, "Whisper War": guide £288 for VG+, 14 copies
+     for sale from £58).
    - **Sort by: Biggest discount** orders bargains by how far under Discogs' price guide they are, for
      their condition ("40% under guide"). The guide comes from past sales and needs an account with
      seller settings; the app asks for it only for the bargains listed, while you use this sort, and
@@ -152,7 +172,7 @@ index.html            page shell
 css/app.css           styles (light and dark)
 js/app.js             screens: map, shop card, results, my shops, settings
 js/match.js           matching Discogs listings to playlist songs (pure, tested)
-js/price.js           "is this a good price?", bargains and must-buys (pure, tested)
+js/price.js           "is this a good price?", bargains, must-buys and resale profit (pure, tested)
 js/discogs.js         Discogs API and webshops: stock, users, rate limiting
 js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
