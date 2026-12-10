@@ -510,6 +510,41 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
   color: var(--accent);
 }
 #shops-head .chips { padding-bottom: 8px; }
+/* New from your playlists since you last looked at a shop. */
+.fresh {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  vertical-align: 0.12em;
+  white-space: nowrap;
+}
+.shop-list .score .fresh { margin-top: 3px; }
+.shop-list li.news {
+  margin: 0 0 12px;
+  padding: 12px 14px 2px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ok);
+  border-radius: var(--radius);
+}
+.shop-list li.news p { margin: 0 0 8px; }
+.shop-list li.news .chips { padding-bottom: 12px; }
+.shop-list li.news a.chip {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+}
+.shop-list li.news a.chip small { color: var(--ok); font-weight: 650; }
 #shops-head .wide { margin-bottom: 4px; }
 
 /* "Is this a good price?" */

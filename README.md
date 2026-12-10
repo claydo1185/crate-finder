@@ -60,6 +60,14 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
+   **What's new.** A shop with records from your playlists that have come in since you last opened it
+   says so in green ("2 new"), and **New from your playlists**, at the top, lists those shops, most first:
+   tap one to open the shop on its **New** chip. It doesn't matter what read the stock (Check all shops,
+   a bargain hunt or the shop's page): a record stays new until you open the shop. If Check all shops finds
+   nothing new, it says so. On a shop's page, the **New** chip and the green **New** tag show the copies
+   that came in since your last visit (a second copy of a record counts too). New means new to the app:
+   the first time it reads a shop, nothing is new.
+
    **Online shops**, below the shops you can walk into, are Discogs sellers with the most records from
    your wantlist (taken from Discogs' *Shop my wants* page in December 2026), most first, with how many
    of your wants each had then. They have no place on the map, so they aren't in *Check all shops* or

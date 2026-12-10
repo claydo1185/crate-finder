@@ -234,6 +234,30 @@ function compact(l, seller) {
   };
 }
 
+/**
+ * Marks listings the app hasn't seen in a shop before with when it first saw them (`seen`), so My shops
+ * can say what's new from your playlists since you last looked at the shop. Listings it already knew
+ * keep their mark. old: the stock saved before this read; the first read of a shop marks nothing (it's
+ * all new to the app, not new in the shop). Discogs says when a listing went up, so a listing it says
+ * is older than the last read was just missed then (Discogs repeats and skips listings that went up in
+ * the same second), not new. After a read that missed pages, only those Discogs says are new count.
+ * Returns a function that marks a batch of listings.
+ */
+export function seenMarker(old, now) {
+  if (!old?.listings?.length) return (ls) => ls;
+  const before = new Map(old.listings.map((l) => [l.id, l.seen || 0]));
+  const since = old.at - DAY_MS; // a day's leeway for Discogs' listing times
+  return (ls) => ls.map((l) => {
+    if (before.has(l.id)) {
+      const seen = before.get(l.id);
+      return seen && !l.seen ? { ...l, seen } : l;
+    }
+    const posted = Date.parse(l.posted || ""); // NaN for webshops: they don't say
+    const fresh = old.fullAt ? !(posted < since) : posted >= since;
+    return fresh ? { ...l, seen: now } : l;
+  });
+}
+
 function inventoryPage(seller, page, opts, [sort, order] = ["listed", "desc"]) {
   return request(`/users/${encodeURIComponent(seller)}/inventory`,
     { per_page: PER_PAGE, page, sort, sort_order: order }, opts);
@@ -291,7 +315,9 @@ async function loadInventoryNow(seller, opts = {}) {
   } = opts;
   const pri = (p) => () => (low() ? "low" : p);
   const key = `inv:${seller.toLowerCase()}`;
-  let cached = forceFull ? null : await idb.get(key);
+  const old = await idb.get(key);
+  const mark = seenMarker(old, Date.now()); // even when it's all read again, what's new is new
+  let cached = forceFull ? null : old;
   // Stock saved by an older version: fine for a few hours, then read again in full to get the new fields.
   if (cached && (cached.v || 1) < LISTING_VERSION && (needWants || Date.now() - cached.at >= FRESH_MS)) cached = null;
   const save = async (value) => {
@@ -318,7 +344,7 @@ async function loadInventoryNow(seller, opts = {}) {
       const body = await inventoryPage(seller, page, { signal, priority: pri(true) });
       total = body.pagination.items;
       const batch = body.listings.map((l) => compact(l, seller));
-      const added = batch.filter((l) => !known.has(l.id));
+      const added = mark(batch.filter((l) => !known.has(l.id)));
       fresh.push(...added);
       onBatch(added);
       onProgress({ loaded: cached.listings.length + fresh.length, total, done: false, cachedAt: cached.at });
@@ -335,14 +361,14 @@ async function loadInventoryNow(seller, opts = {}) {
   const first = await inventoryPage(seller, 1, { signal, priority: pri(true) }, sort);
   const total = first.pagination.items;
   const pages = Math.min(first.pagination.pages, MAX_PAGES);
-  const byPage = [first.listings.map((l) => compact(l, seller))];
+  const byPage = [mark(first.listings.map((l) => compact(l, seller)))];
   let loaded = byPage[0].length;
   onBatch(byPage[0]);
   onProgress({ loaded, total, done: pages <= 1, cachedAt: null });
   const rest = [];
   for (let page = 2; page <= pages; page += 1) {
     rest.push(inventoryPage(seller, page, { signal, priority: pri(false) }, sort).then((body) => {
-      const batch = body.listings.map((l) => compact(l, seller));
+      const batch = mark(body.listings.map((l) => compact(l, seller)));
       byPage[page - 1] = batch;
       loaded += batch.length;
       onBatch(batch);
@@ -476,11 +502,13 @@ async function loadWebshopNow(id, {
   const pri = (p) => () => (low() ? "low" : p);
   const key = `inv:${id.toLowerCase()}`;
   const known = await knownReleases(id);
+  const old = await idb.get(key);
+  const mark = seenMarker(old, Date.now());
   const withRelease = (ls) => ls.map((l) => (l.releaseId || !known[l.id] ? l : { ...l, releaseId: known[l.id] }));
   const read = async (n, p) => {
     const { html } = await webPage(cg.catalogueUrl(id, n), { signal, priority: pri(p) });
     const page = cg.parseCatalogue(html, id);
-    return { ...page, listings: withRelease(page.listings) };
+    return { ...page, listings: mark(withRelease(page.listings)) };
   };
   const save = async (value) => {
     try {
@@ -492,7 +520,7 @@ async function loadWebshopNow(id, {
   };
   let out;
   let partial = false;
-  const cached = forceFull ? null : await idb.get(key);
+  const cached = forceFull ? null : old;
   if (cached && Date.now() - (cached.fullAt || 0) < FULL_REFRESH_MS) {
     out = { ...cached, listings: withRelease(cached.listings) };
     onBatch(out.listings);

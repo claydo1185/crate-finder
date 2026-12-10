@@ -708,15 +708,34 @@ $("#sheet").addEventListener("submit", async (e) => {
 // Results: this shop's stock vs your playlists
 
 let run = null;
+let openWith = null; // {key, filter}: open that shop's page on that chip (My shops' links to what's new)
 
 function stopResults() {
   run?.ctrl.abort();
   run = null;
 }
 
-async function openResults(key) {
+/** New records (see seenMarker in discogs.js): copies the app first saw after you last looked at the shop. */
+const isNew = (r, l) => (l.seen || 0) > r.since;
+
+/**
+ * Once you've seen the shop's stock against your playlists, read to the end, what's in it isn't new
+ * any more (on My shops, and next time you open the shop). This visit keeps showing what was new.
+ */
+function noteLooked(r) {
+  if (r.looked || !r.done || r.error || !r.idx || route.name !== "results" || route.arg !== r.shop.key) return;
+  r.looked = true;
+  markLooked(r.shop.key);
+}
+
+/** full: read all the shop's stock again (↻), not just what's been listed since last time. */
+async function openResults(key, { full = false } = {}) {
   await shops.load();
+  const filter = openWith?.key === key ? openWith.filter : null;
+  openWith = null;
   if (run?.shop.key === key && !run.ctrl.signal.aborted) {
+    if (filter) run.filter = filter;
+    noteLooked(run);
     renderResults(run, true); // still loading in the background, or finished
     return;
   }
@@ -736,8 +755,8 @@ async function openResults(key) {
   const r = {
     shop, users, ctrl: new AbortController(), idx: null, pending: [],
     acc: { records: [], artists: new Map(), seen: new Set() },
-    progress: new Map(), filter: "all", stage: "Reading your playlists…", error: "", listings: new Map(), prices: new Map(),
-    sellers: new Map(), started: Date.now(),
+    progress: new Map(), filter: filter || "all", stage: "Reading your playlists…", error: "", listings: new Map(), prices: new Map(),
+    sellers: new Map(), started: Date.now(), since: lookedAt(shop.key),
     wantIdx: null, wantAcc: { records: [], seen: new Set() }, wantLoading: false, wantError: "", // your Discogs wantlist
   };
   run = r;
@@ -757,6 +776,7 @@ async function openResults(key) {
   // Start downloading stock straight away; read playlists at the same time.
   const stock = Promise.all(users.map((u) => dg.loadInventory(u, {
     signal,
+    forceFull: full,
     onBatch: addBatch,
     onProgress: (p) => { r.progress.set(u, p); scheduleRender(r); },
   })));
@@ -784,6 +804,7 @@ async function openResults(key) {
       : err.message || "Something went wrong.";
   }
   r.done = true;
+  noteLooked(r);
   scheduleRender(r);
   if (!r.error && r.idx) checkPrices(r);
 }
@@ -1146,7 +1167,8 @@ function groupCopies(listings, keyOf = (l) => l) {
   return [...groups.values()];
 }
 
-function listingRow(l, extra = "", copies = [], deal = "", cond = null) {
+/** fresh: tag the row New (a copy the app first saw since you last looked at the shop). */
+function listingRow(l, extra = "", copies = [], deal = "", cond = null, fresh = false) {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
   const key = `${l.seller}:${l.id}`;
   const state = nowPlaying.key === key ? nowPlaying.via : "";
@@ -1158,7 +1180,7 @@ function listingRow(l, extra = "", copies = [], deal = "", cond = null) {
     </button>
     <button class="main" type="button" data-listing="${key}">
       <span class="info">
-        <span class="t">${l.title}</span>
+        <span class="t">${fresh ? html`<b class="fresh">New</b> ` : ""}${l.title}</span>
         <span class="a">${l.artist}</span>
         <span class="m">${meta}</span>
         ${extra}
@@ -1217,12 +1239,20 @@ function renderResults(r, force = false) {
   const wantCount = groupCopies(wantsHere, (m) => m.listing).length;
   // "All": every record from your playlists and wantlist, a record on both counted once.
   const allRecords = groupCopies([...res.records, ...wantsHere], (m) => m.listing).length;
-  if (r.filter === "wants" ? !wantCount : r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
+  // "New": the copies of those the app first saw since you last looked at the shop.
+  const fresh = (m) => isNew(r, m.listing);
+  const newCount = groupCopies([...res.records, ...wantsHere].filter(fresh), (m) => m.listing).length;
+  const settled = t.done && r.idx && !r.wantLoading; // My shops' "new" link waits for the counts
+  if (r.filter === "new" ? settled && !newCount
+    : r.filter === "wants" ? !wantCount : r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
 
-  // The wantlist chip shows only your wantlist; a playlist's chip, only that playlist.
-  const records = res.records.filter((m) => inFilter(m.record.playlists, r.filter));
-  const artists = res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
-  const wants = r.filter === "all" || r.filter === "wants" ? wantsHere : [];
+  // The wantlist chip shows only your wantlist; a playlist's chip, only that playlist; New, what's new.
+  const onNew = r.filter === "new";
+  const records = onNew ? res.records.filter(fresh) : res.records.filter((m) => inFilter(m.record.playlists, r.filter));
+  const artists = onNew
+    ? res.artists.map((g) => ({ ...g, listings: g.listings.filter((l) => isNew(r, l)) })).filter((g) => g.listings.length)
+    : res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
+  const wants = onNew ? wantsHere.filter(fresh) : r.filter === "all" || r.filter === "wants" ? wantsHere : [];
   const artistListings = artists.reduce((n, g) => n + g.listings.length, 0);
 
   const pct = t.visible ? Math.min(100, Math.round((t.loaded / t.visible) * 100)) : 0;
@@ -1279,7 +1309,8 @@ function renderResults(r, force = false) {
       ...(song ? { id: song.id, name: song.name, song: song.name, songArtists: song.artists || [] } : {}),
       title: copies[0].title, artist: copies[0].artist, fallback: null,
     });
-    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]));
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]),
+      null, copies.some((l) => isNew(r, l)));
   });
 
   const groupRows = artists.map((g) => ({ g, rows: sortRows(groupCopies(g.listings).map(remember)) }));
@@ -1294,7 +1325,7 @@ function renderResults(r, force = false) {
     const more = rows.length - shown.length;
     return html`<div class="group">
       <div class="group-head"><b>${g.artist.name}</b><span class="muted small">${plural(g.artist.songs, "song")} on ${pl}${added}</span></div>
-      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}
+      ${shown.map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), null, copies.some((l) => isNew(r, l))))}
       ${more > 0 ? html`<button class="link more" type="button" data-more="${g.key}">Show ${more} more</button>` : ""}
     </div>`;
   });
@@ -1314,7 +1345,8 @@ function renderResults(r, force = false) {
     const pressing = [m.want.year, m.want.format].filter(Boolean).join(" ");
     const why = m.exact ? `♥ On your wantlist${added ? ` since ${added}` : ""}`
       : `♥ Your wantlist has ${pressing ? `the ${pressing} pressing` : "another pressing"}${added ? ` (added ${added})` : ""}`;
-    return listingRow(l, html`<span class="why ${m.exact ? "" : "maybe"}">${why}</span>`, copies, dealTag(r, l));
+    return listingRow(l, html`<span class="why ${m.exact ? "" : "maybe"}">${why}</span>`, copies, dealTag(r, l), null,
+      copies.some((c) => isNew(r, c)));
   });
 
   const nothingYet = !records.length && !artists.length && !wants.length;
@@ -1385,8 +1417,9 @@ function renderResults(r, force = false) {
   // Chips and menus are updated in place, never rebuilt, so you can slide the chips and tap them
   // while the shop's stock is still loading.
   const wantChip = wantCount ? [["wants", "♥ Wantlist", wantCount]] : [];
-  const chipItems = chips.length + wantChip.length > 1
-    ? [["all", wantChip.length ? "All" : "All playlists", allRecords], ...wantChip, ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
+  const newChip = newCount || onNew ? [["new", "New", newCount]] : [];
+  const chipItems = chips.length + wantChip.length + newChip.length > 1
+    ? [["all", wantChip.length ? "All" : "All playlists", allRecords], ...newChip, ...wantChip, ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
   const chipRow = $(".chips", el);
   chipRow.hidden = !chipItems.length;
   patchChildren(chipRow, chipItems, ([id]) => id, ([id]) => makeChip(id),
@@ -1484,7 +1517,7 @@ function expandGroup(r, key) {
   const btn = $(`#view-results [data-more="${CSS.escape(key)}"]`);
   if (!rows || !btn) return;
   const div = document.createElement("div");
-  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0])))}`);
+  render(div, html`${rows.slice(4).map((copies) => listingRow(copies[0], "", copies, dealTag(r, copies[0]), null, copies.some((l) => isNew(r, l))))}`);
   btn.replaceWith(...div.childNodes);
 }
 
@@ -1525,10 +1558,11 @@ $("#view-results").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("[data-act=reload]")) {
-    Promise.all([...r.users.map((u) => dg.forgetInventory(u)), dg.forgetWantlist(discogsUser)]).then(() => {
+    // Read in full, keeping the saved stock until then: it says which records are new.
+    dg.forgetWantlist(discogsUser).then(() => {
       const key = r.shop.key;
       stopResults();
-      openResults(key);
+      openResults(key, { full: true });
     });
   }
 });
@@ -1578,7 +1612,7 @@ function showListing(l, r, copies = [], online = null) {
   const others = copies.length > 1 ? html`<h3>${copies.length} copies in this shop</h3>
     <ul class="copies">${copies.map((c) => html`<li><a href="${safeUrl(c.uri)}" target="_blank" rel="noopener">
       <b>${price(c.price)}</b> <span>${conditionOf(c)}</span>
-      <span class="muted">#${c.id}</span></a></li>`)}</ul>` : "";
+      <span class="muted">#${c.id}</span>${r.since != null && isNew(r, c) ? html` <b class="fresh">New</b>` : ""}</a></li>`)}</ul>` : "";
   render(modal, html`<div class="dialog" role="dialog" aria-modal="true" aria-label="${l.artist} – ${l.title}">
     <button class="close" data-act="close" type="button" aria-label="Close">×</button>
     ${safeUrl(l.thumb) ? html`<img class="cover" src="${safeUrl(l.thumb)}" alt="">` : ""}
@@ -1641,8 +1675,9 @@ document.addEventListener("keydown", (e) => {
 // My shops
 
 const NEAR_M = 30_000; // "shops near you": within 30 km
-// shop key -> {sig, at, records, artists}. Saved, so My shops shows the last counts straight away.
+// shop key -> {sig, at, records, artists, seen}. Saved, so My shops shows the last counts straight away.
 const shopCounts = new Map(Object.entries(prefs.get("shopCounts", {}) || {}));
+let shopCheckSummary = ""; // what the last "Check all shops" found, until you leave My shops
 let shopsUpdating = false; // My shops is checking whether any counts changed
 let shopIdx = null; // your playlists, for counting
 let shopIdxError = "";
@@ -1666,6 +1701,27 @@ function fingerprint(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(36);
+}
+
+/**
+ * When you last saw a shop's stock against your playlists: its page, read to the end. Records the
+ * app first saw in the shop after that are new (see seenMarker in discogs.js), wherever the stock was
+ * read (Check all shops, a bargain hunt or the shop's page), until you open the shop.
+ */
+function lookedAt(key) {
+  return prefs.get("shopLooked", {})?.[key] || 0;
+}
+
+function markLooked(key) {
+  const all = prefs.get("shopLooked", {}) || {};
+  all[key] = Date.now();
+  prefs.set("shopLooked", all);
+}
+
+/** How many records from your playlists are new in a shop since you last looked at it. */
+function newRecords(key) {
+  const since = lookedAt(key);
+  return (shopCounts.get(key)?.seen || []).filter((at) => at > since).length;
 }
 
 function saveShopCounts() {
@@ -1699,10 +1755,14 @@ async function countShop(shop) {
   if (old?.sig === sig && old.records != null) return false;
   const fits = (l) => inFormat(l.format, format);
   const { records, artists } = summarize(matchInventory(have.flatMap((inv) => inv.listings), shopIdx.index));
+  const groups = groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing);
   shopCounts.set(shop.key, {
     sig, at: Math.min(...have.map((inv) => inv.at)),
-    records: groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing).length,
+    records: groups.length,
     artists: artists.reduce((n, g) => n + g.listings.filter(fits).length, 0),
+    // When the app first saw each record's newest copy, for those it saw after its first read of the
+    // shop: compared with when you last looked (newRecords), it says what's new.
+    seen: groups.map((g) => Math.max(...g.map((m) => m.listing.seen || 0))).filter(Boolean),
   });
   saveShopCounts();
   return true;
@@ -1711,6 +1771,7 @@ async function countShop(shop) {
 async function renderShops() {
   await shops.load();
   shopsDrawn = { head: "", list: "" };
+  shopCheckSummary = "";
   render($("#view-shops"), html`
     <header class="page-head"><h1>My shops</h1>
       <p class="muted">Which shop has the most records from your playlists?</p></header>
@@ -1774,11 +1835,19 @@ function drawMyShops(force = false) {
   const status = $("#shops-status", el);
   status.textContent = c
     ? `Checking ${c.list[c.i]?.name || ""}… ${c.pct}% · shop ${c.i + 1} of ${c.list.length}. Keep this screen open.`
-    : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : "");
+    : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : shopCheckSummary);
   status.hidden = !status.textContent;
+
+  // Shops with records from your playlists that are new since you last looked, most first.
+  const fresh = list.map((s) => [s, newRecords(s.key)]).filter(([, k]) => k > 0).sort((a, b) => b[1] - a[1]);
+  const news = fresh.length ? html`<li class="news">
+      <p><b>New from your playlists</b> <span class="muted small">since you last looked at the shop</span></p>
+      <div class="chips">${fresh.map(([s, k]) => html`<a class="chip" href="#/results/${encodeURIComponent(s.key)}"
+        data-new="${s.key}">${s.name} <small>${num(k)} new</small></a>`)}</div></li>` : "";
 
   const row = (s) => {
     const n = shopCounts.get(s.key);
+    const k = newRecords(s.key);
     const checking = c && c.list[c.i]?.key === s.key;
     const failed = c?.failed.get(s.key) || shopCheckFailed.get(s.key);
     const line = [
@@ -1792,11 +1861,12 @@ function drawMyShops(force = false) {
         <span class="info">${s.key === best ? html`<span class="tag">Best bet</span>` : ""}<b>${s.name}</b>
           <span class="muted small">${line}</span></span>
         ${checking ? html`<span class="score muted"><span class="spinner"></span></span>`
-          : n?.records != null ? html`<span class="score"><b>${num(n.records)}</b><small>${n.records === 1 ? "record" : "records"}</small></span>`
+          : n?.records != null ? html`<span class="score"><b>${num(n.records)}</b><small>${n.records === 1 ? "record" : "records"}</small>
+            ${k ? html`<span class="fresh">${num(k)} new</span>` : ""}</span>`
           : html`<span class="go">Check ›</span>`}
       </a></li>`;
   };
-  const rows = html`${list.length ? html`${walkIn.map(row)}${online.length ? html`<li class="group">
+  const rows = html`${list.length ? html`${news}${walkIn.map(row)}${online.length ? html`<li class="group">
       <h2>Online shops <span class="count">${online.length}</span></h2>
       <p class="muted small">Discogs sellers with the most records from your wantlist, most first (counted in December 2026).
         You can't walk in, so they aren't in “Check all shops” or the Bargains hunt near you: tap one to check it.</p></li>${online.map(row)}` : ""}`
@@ -1850,7 +1920,14 @@ async function checkAllShops() {
     }
     await countShop(shop);
   }
-  if (shopCheck === c) shopCheck = null;
+  if (shopCheck === c) {
+    shopCheck = null;
+    // New records show at the top; say so when there are none, so you know it looked.
+    const finished = c.i >= list.length && c.failed.size < list.length;
+    if (finished && !list.some((s) => newRecords(s.key))) {
+      shopCheckSummary = `Nothing new from your playlists since you last looked at ${list.length === 1 ? "the shop" : "these shops"}.`;
+    }
+  }
   drawMyShops();
 }
 
@@ -1868,9 +1945,14 @@ $("#view-shops").addEventListener("click", (e) => {
   }
   if (e.target.closest("[data-act=check-all]")) {
     if (!shopIdx) toast(shopIdxError || "Still reading your playlists. Try again in a moment.");
-    else checkAllShops();
+    else {
+      shopCheckSummary = "";
+      checkAllShops();
+    }
     return;
   }
+  const fresh = e.target.closest("[data-new]");
+  if (fresh) openWith = { key: fresh.dataset.new, filter: "new" }; // the link opens the shop showing what's new
   if (e.target.closest("[data-act=stop-check]")) {
     stopShopCheck();
     drawMyShops();
