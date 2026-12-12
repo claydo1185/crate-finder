@@ -374,21 +374,20 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
 .pin { position: relative; transform: translate(-50%, -50%); width: 0; height: 0; }
 .pin .dot {
   position: absolute;
-  left: -6px;
-  top: -6px;
-  width: 12px;
-  height: 12px;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #6f6a61;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  background: radial-gradient(circle, #0b0b0b 0 8%, #f3f1ea 9% 34%, #0b0b0b 35% 100%);
+  box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0, 0, 0, 0.4);
 }
+.pin .dot::after { content: ""; position: absolute; inset: -11px; } /* easier to hit */
 .pin.linked .dot {
   left: -12px;
   top: -12px;
   width: 24px;
   height: 24px;
-  border: 0;
   background: radial-gradient(circle, #0b0b0b 0 8%, #c8f53a 9% 36%, #0b0b0b 37% 100%);
   box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, 0.4);
 }
@@ -420,6 +419,22 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   text-shadow: none;
 }
 #map.near .pin .label { display: block; }
+/* Several shops close together: a record with how many. */
+.pin.many span {
+  position: absolute;
+  left: calc(var(--size) / -2);
+  top: calc(var(--size) / -2);
+  width: var(--size);
+  height: var(--size);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, #0b0b0b 0 52%, #2b2a27 53% 55%, #0b0b0b 56% 68%, #2b2a27 69% 71%, #0b0b0b 72%);
+  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, 0.4);
+  color: #f3f1ea;
+  font: 700 0.78rem/1 var(--mono);
+}
+.pin.many.yours span { color: #c8f53a; box-shadow: 0 0 0 2px #c8f53a, 0 2px 6px rgba(0, 0, 0, 0.4); }
 
 .here {
   position: absolute;
@@ -791,7 +806,7 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
 
 /* ---------------- my shops ---------------- */
 .shop-list { list-style: none; margin: 0 0 14px; padding: 0; }
-.shop-list a {
+.shop-list li > a:not(.primary) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -804,8 +819,8 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   text-decoration: none;
   transition: border-color 0.15s, transform 0.12s ease-out;
 }
-.shop-list a:hover { border-color: var(--ink); }
-.shop-list a:active { transform: translateX(2px); }
+.shop-list li > a:not(.primary):hover { border-color: var(--ink); }
+.shop-list li > a:not(.primary):active { transform: translateX(2px); }
 .shop-list .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .shop-list .info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shop-list .info > b { font-family: var(--display); font-size: 1.4rem; line-height: 1; text-transform: uppercase; letter-spacing: 0.01em; padding-top: 3px; }
@@ -848,6 +863,8 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   font-weight: 700;
 }
 .shop-list li.group p { margin: 0; }
+.shop-list li.group .wide { margin-top: 12px; }
+.shop-list li.empty .primary { margin-top: 6px; }
 .shop-list .info .tag {
   align-self: flex-start;
   font-family: var(--mono);
@@ -1158,6 +1175,7 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   box-shadow: var(--shadow);
   font-size: 0.9rem;
 }
+body:has(#sheet:not([hidden])) .toast { bottom: auto; top: calc(66px + var(--safe-t)); } /* not over the shop's buttons */
 .toast a { color: #c8f53a; }
 
 /* The YouTube player, when Deezer has no preview: docked above the tabs like a station's live

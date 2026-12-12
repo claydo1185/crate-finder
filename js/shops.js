@@ -1,15 +1,20 @@
 // Record shops: built-in list, OpenStreetMap search, and links to their Discogs accounts.
 import { idb, prefs } from "./store.js";
 import * as discogs from "./discogs.js";
-import { siteDomain, usernameGuesses } from "./match.js";
+import { siteDomain, usernameGuesses, normalize } from "./match.js";
 import { webshopGuesses } from "./commonground.js";
 
 const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 const AREA_MAX_AGE = 14 * 864e5;
+const WORLD_MAX_AGE = 60 * 864e5; // after this, look for newer shops where you are
 
 const all = new Map(); // key -> shop {key, name, lat, lon, website, address, discogs: [usernames]}
 let knownAreas = [];
 let loaded = null;
+const world = new Map(); // key -> shop, like all: every record shop on OpenStreetMap, from data/world-shops.json
+let worldAt = 0;
+let worldJob = null;
+let changes = 0; // counts up when there's a shop the map hasn't seen
 
 function fromOsm(el) {
   const t = el.tags || {};
@@ -25,10 +30,50 @@ function fromOsm(el) {
 
 function add(shop) {
   const old = all.get(shop.key);
+  changes += 1;
   all.set(shop.key, old ? { ...shop, ...old, discogs: old.discogs?.length ? old.discogs : shop.discogs } : shop);
 }
 
-/** Built-in shops, shops seen on earlier map searches, and shops you've linked yourself. */
+/**
+ * My shops: {walkIn, online: whether the app's own linked shops count (those you can walk into, and online ones),
+ * shops: key -> the shop, or false when you took it out}. You choose them, but everyone who used the app before
+ * that was a choice had every linked shop in it, so they keep theirs. Asked first when the app starts, before
+ * somebody new has connected anything.
+ */
+function mine() {
+  const saved = prefs.get("myShops", null);
+  if (saved) return saved;
+  const links = Object.values(prefs.get("links", {}) || {}).filter((l) => l.users?.length && l.shop);
+  const before = !!prefs.get("discogsToken", "") || links.length > 0;
+  const made = { walkIn: before, online: before, shops: Object.fromEntries(links.map((l) => [l.shop.key, l.shop])) };
+  prefs.set("myShops", made);
+  return made;
+}
+export const settleMine = () => void mine();
+
+/** Whether a shop is in My shops. */
+export function isMine(shop) {
+  const m = mine();
+  return shop.key in m.shops ? !!m.shops[shop.key] : !!shop.discogs?.length && (onMap(shop) ? m.walkIn : m.online);
+}
+
+/** Put a shop in My shops, or take it out. */
+export function setMine(shop, yes) {
+  const m = mine();
+  const { key, name, lat, lon, website, address } = shop;
+  m.shops[key] = yes ? { key, name, lat, lon, website, address } : false;
+  prefs.set("myShops", m);
+  if (yes && !all.has(key)) add(shop);
+}
+
+/** The app's own list of online shops (Discogs sellers): whether they're in, and putting them all in. */
+export const onlineIn = () => mine().online;
+export const pickedByOwner = () => mine().walkIn; // their counts of "your wants" are the first user's
+export function addOnline() {
+  prefs.set("myShops", { ...mine(), online: true });
+}
+
+/** Built-in shops, shops seen on earlier map searches, and shops you've linked or added yourself. */
 export function load() {
   loaded ||= (async () => {
     try {
@@ -50,16 +95,53 @@ export function load() {
     const seen = (await idb.get("osmShops").catch(() => null)) || {};
     for (const s of Object.values(seen)) add(s);
     for (const link of Object.values(prefs.get("links", {}))) if (link.shop) add({ ...link.shop, discogs: [] });
+    for (const s of Object.values(mine().shops)) if (s) add({ ...s, discogs: [] });
   })();
   return loaded;
 }
 
+const OSM_TYPES = { n: "node", w: "way", r: "relation" };
+
+/** Every record shop in the world, for the map. Resolves to whether they're there. */
+export function loadWorld() {
+  worldJob ||= (async () => {
+    const res = await fetch("data/world-shops.json");
+    if (!res.ok) throw new Error(`world-shops.json ${res.status}`);
+    const body = await res.json();
+    await load();
+    const byHand = list().filter((s) => !s.key.startsWith("osm:") && onMap(s)).map((s) => ({ ...s, name: normalize(s.name) }));
+    for (const [id, name, lat, lon, website = "", address = ""] of body.shops) {
+      const key = `osm:${OSM_TYPES[id[0]]}/${id.slice(1)}`;
+      // Added by hand before it was on OpenStreetMap, or with more than it knows: the same shop twice.
+      if (byHand.some((s) => Math.abs(s.lat - lat) < 0.003 && s.name === normalize(name) && distanceM(s, { lat, lon }) < 250)) continue;
+      world.set(key, { key, name, lat, lon, website, address, discogs: [] });
+    }
+    worldAt = Date.parse(body.updated);
+    changes += 1;
+    return true;
+  })().catch((err) => {
+    console.warn("No worldwide shop list", err);
+    worldJob = null; // try again next time
+    return false;
+  });
+  return worldJob;
+}
+
+export const hasWorld = () => world.size > 0;
+
+/** The shops the app knows: built in, found on the map, or linked by you (not the whole world's: see everywhere). */
 export function list() {
   return [...all.values()];
 }
 
+/** Every shop with a place on the map. stamp(): changes when they do. */
+export function everywhere() {
+  return [...[...all.values()].filter(onMap), ...[...world.values()].filter((s) => !all.has(s.key))];
+}
+export const stamp = () => changes;
+
 export function get(key) {
-  return all.get(key) || null;
+  return all.get(key) || world.get(key) || null;
 }
 
 /** Discogs usernames for a shop: yours first, then the built-in list. */
@@ -78,6 +160,7 @@ export function setLinks(shop, users) {
   const { key, name, lat, lon, website, address } = shop;
   links[shop.key] = { users, at: Date.now(), shop: { key, name, lat, lon, website, address } };
   prefs.set("links", links);
+  if (!all.has(key)) add(shop);
 }
 
 export function reject(shop, username) {
@@ -87,6 +170,7 @@ export function reject(shop, username) {
 }
 
 function covered(s, w, n, e) {
+  if (Date.now() - worldAt < WORLD_MAX_AGE) return true;
   const fresh = (prefs.get("osmAreas", []) || []).filter((a) => Date.now() - a.at < AREA_MAX_AGE);
   return [...knownAreas.map(([as, aw, an, ae]) => ({ s: as, w: aw, n: an, e: ae })), ...fresh]
     .some((a) => a.s <= s && a.w <= w && a.n >= n && a.e >= e);
@@ -112,6 +196,7 @@ async function overpass(query, signal) {
     const body = await Promise.any(OVERPASS.map((url, i) => attempt(url, i, i * 4000)));
     return body;
   } catch {
+    signal?.throwIfAborted(); // you moved the map on
     throw new Error("The record shop map is busy right now. Try again in a minute.");
   } finally {
     ctrls.forEach((c) => c.abort());

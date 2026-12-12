@@ -683,6 +683,18 @@ export async function releaseVideos(releaseId, opts = {}) {
 }
 
 /**
+ * Releases with a song on them, likeliest first: their ids, at most 10. One request, or two when Discogs
+ * has none by that artist with a track of that name. Versions ("(Remix)") are left out of what's asked.
+ */
+export async function releasesWith({ song, artist }, opts = {}) {
+  const track = song.replace(/\s*[([][^)\]]*[)\]]/g, "").trim() || song;
+  const look = async (params) => (await request("/database/search", { type: "release", per_page: 10, ...params }, opts)).results || [];
+  let found = await look({ artist, track });
+  if (!found.length) found = await look({ q: `${artist} ${track}` });
+  return found.map((r) => r.id).filter(Boolean);
+}
+
+/**
  * How many people want a release on Discogs, and how many have it: {at, want, have}, saved for a
  * week. Discogs' stock says this for its own listings; webshop records need asking (bargains only).
  */

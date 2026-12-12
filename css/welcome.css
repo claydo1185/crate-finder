@@ -1,0 +1,60 @@
+/* Getting started: one thing to a screen, on black like the DJs' dial, with a record turning at the top. */
+#view-setup { background: #0b0b0b; color: #f3f1ea; --ink: #f3f1ea; --bg: #0b0b0b; --card: #141414; --muted: #a8a399; --line: #34322e; --edge: #c8f53a; --hot: #c8f53a; --accent: #c8f53a; --punch: 4px 4px 0 #000; color-scheme: dark; overflow-x: hidden; }
+.wel { position: relative; min-height: calc(100% - 20px); display: flex; flex-direction: column; justify-content: flex-end; padding-top: min(46vw, 30vh); }
+.wel > * { position: relative; animation: wel-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.wel > :nth-child(3) { animation-delay: 0.05s; } .wel > :nth-child(4) { animation-delay: 0.1s; } .wel > :nth-child(n+5) { animation-delay: 0.15s; }
+@keyframes wel-in { from { opacity: 0; transform: translateY(14px); } }
+/* The record: half off the top corner. Its grooves catch the light, which stays put while it turns. */
+.wel > .wel-disc {
+  position: absolute;
+  top: calc(-34vw - var(--safe-t));
+  right: -30vw;
+  width: min(110vw, 620px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, 0.13) 13%, transparent 18% 58%, rgba(255, 255, 255, 0.1) 63%, transparent 68%),
+    repeating-radial-gradient(circle, #171614 0 2px, #0d0d0c 3px 5px);
+  animation: none;
+}
+.wel-disc::after {
+  content: "";
+  position: absolute;
+  inset: 33%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #0b0b0b 0 6%, transparent 6.5%),
+    linear-gradient(#0b0b0b 0 0) 50% 22% / 46% 3px no-repeat,
+    linear-gradient(#0b0b0b 0 0) 50% 78% / 28% 3px no-repeat,
+    #c8f53a;
+  animation: wel-turn 1.8s linear infinite; /* 33⅓ */
+}
+@keyframes wel-turn { to { transform: rotate(360deg); } }
+.wel-step { margin: 0 0 10px; font-family: var(--mono); font-size: 0.74rem; letter-spacing: 0.05em; text-transform: uppercase; color: #c8f53a; }
+.wel h1 { margin: 0 0 12px; font-size: clamp(3rem, 15vw, 4.6rem); line-height: 0.86; text-wrap: balance; }
+.wel p { margin: 0 0 22px; font-size: 1.08rem; line-height: 1.4; max-width: 30em; color: #d5d1c6; }
+.wel .wel-step { font-size: 0.74rem; color: #c8f53a; margin-bottom: 10px; }
+.wel .wel-note { margin: 4px 0 14px; font-size: 0.88rem; color: var(--muted); text-align: center; max-width: none; }
+.wel .primary svg { width: 26px; height: 26px; fill: currentColor; margin-top: -3px; }
+.wel .secondary.wide { margin-bottom: 8px; }
+.wel > .link { align-self: center; min-height: 44px; margin-top: 4px; color: #f3f1ea; }
+
+.wel-do { list-style: none; margin: 0 0 12px; padding: 0; }
+.wel-do li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); line-height: 1.35; }
+.wel-do li:has(> div) { align-items: start; }
+.wel-do small { display: block; margin: 8px 0 0; font-size: 0.88rem; line-height: 1.4; color: var(--muted); }
+.wel-do small b { color: var(--ink); }
+.wel-do .link { display: block; font-size: 0.88rem; margin-top: 2px; min-height: 36px; }
+.wel-icon { display: grid; place-items: center; width: 44px; height: 44px; background: var(--chip, #1f1f1f); }
+#view-setup .wel-icon { background: #1f1f1f; }
+.wel-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
+.wel-app { border-radius: 10px; background: radial-gradient(circle, #0b0b0b 0 5%, #c8f53a 6% 24%, #0b0b0b 25% 62%, #1f1f1f 63%) !important; }
+.wel-num { display: grid; place-items: center; width: 44px; height: 46px; font-family: var(--display); font-weight: 700; font-size: 2.4rem; line-height: 1; padding-top: 6px; }
+#view-setup .wel-num { color: #c8f53a; }
+@media (min-width: 700px) {
+  .wel { justify-content: center; padding-top: 0; }
+  .wel > .wel-disc { top: -160px; right: -300px; }
+  .wel .wide { max-width: 420px; }
+  .wel > .link, .wel .wel-note { align-self: flex-start; text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) { .wel > *, .wel-disc::after { animation: none; } }

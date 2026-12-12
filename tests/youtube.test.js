@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { videoId, releaseVideos, rankVideos, embedUrl, searchUrl } from "../js/youtube.js";
+import { videoId, releaseVideos, rankVideos, embedUrl, searchUrl, foundVideos, pickVideo } from "../js/youtube.js";
 
 test("video ids come out of every kind of YouTube link, and junk gives none", () => {
   assert.equal(videoId("https://www.youtube.com/watch?v=PzYrr7K1dvU"), "PzYrr7K1dvU");
@@ -105,4 +105,19 @@ test("the app may embed YouTube's player, check a video, and still open the Deez
   assert.ok(frames.includes("https://www.youtube-nocookie.com"));
   assert.match(csp, /connect-src [^;]*https:\/\/www\.youtube\.com/);
   assert.doesNotMatch(csp, /script-src [^;]*youtube/, "no YouTube script runs in the app itself");
+});
+
+test("a song's video among YouTube's search results: the right song, artist and mix", () => {
+  const v = (id, title, channel = "Some Channel") => ({ id: { videoId: id }, snippet: { title, channelTitle: channel } });
+  const found = foundVideos({ items: [
+    v("remix", "Fresh &amp; Low - No Going Back (Dub Remix)"), v("topic", "No Going Back", "Fresh And Low - Topic"),
+    v("other", "Fresh &amp; Low - Little I"), v("cover", "No Going Back (cover)", "A Band"), { id: { channelId: "x" } }] });
+  assert.deepEqual(found[0], { id: "remix", title: "Fresh & Low - No Going Back (Dub Remix)", channel: "Some Channel" });
+  const pick = (song, artist) => pickVideo(found, { song, artist })?.id;
+  assert.equal(pick("No Going Back", "Fresh And Low"), "topic"); // not the remix, though it's listed first
+  assert.equal(pick("No Going Back (Dub Remix)", "Fresh & Low"), "remix");
+  assert.equal(pick("Something Else", "Fresh And Low"), undefined);
+  assert.equal(pick("No Going Back", "Someone Else"), undefined); // not a cover
+  assert.equal(pickVideo(foundVideos({ items: [v("a", "Bizarre Inc - Playing With Knives")] }), { song: "Bizarre Inc", artist: "Bizarre Inc" }), null);
+  assert.equal(pickVideo(foundVideos({}), { song: "x", artist: "y" }), null);
 });

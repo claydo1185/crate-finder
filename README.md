@@ -10,14 +10,23 @@ Share, then **Add to Home Screen**, and set it up from the new icon. It opens fu
 and it stays signed in. (Safari clears a site's saved data after 7 days of not opening it; Home Screen
 apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari's.)
 
+**Giving it to a friend.** Add the email of their Spotify account in the
+[Spotify dashboard](https://developer.spotify.com/dashboard) (Vinyl Sync → Settings → User Management, up to
+5 people besides you), then send them the link. The app takes them through the rest, one thing to a screen:
+Home Screen, Spotify, then their own free Discogs key. **Look around first** skips all that: the map, My shops
+and the DJs work without it. Someone who isn't on the Spotify list is told so, with a message to send you.
+
 ## How it works
 
-1. **Map.** Record shops come from OpenStreetMap. Shops whose Discogs shop is known show as a record
-   with their name.
+1. **Map.** Every record shop on OpenStreetMap, anywhere in the world (about 7,400), as you move around.
+   They come with the app, so they're there straight away. Zoomed out, shops close together show as one
+   record with how many; tap it to go in. Your shops, and ones whose stock the app can read, have a
+   lime label and their name.
 2. **Tap a shop.** The app finds its stock online: its Discogs shop, or its own webshop if that runs on
    Common Ground (see *Shops' own webshops* below). It looks for a link on the shop's website and checks
    likely names. If it isn't sure, it asks you ("Is this them?"). You can also paste a Discogs seller
-   link or webshop address yourself.
+   link or webshop address yourself. **Add to My shops** keeps it there, whether or not its stock was found;
+   tap again to take it out. Only shops in My shops are checked together, searched and hunted for bargains.
 3. **Check my playlists.** The app reads the shop's Discogs stock (newest first) and matches it against
    the songs in your Spotify playlists:
    - **On your playlists**: the record, or a single or EP of a song you play. "Another version of"
@@ -81,7 +90,10 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      like records in a crate: each show's tracks, when in the show each one came (NTS says), the other shows
      it's been in, and whether one of your shops has the record. The green button plays a track on Spotify
      (found by its recording's code, ISRC, when NTS gives one, otherwise by name, as its row comes into
-     view); YT means it isn't there. **Play all** plays a show on your Spotify app (Premium), and **Sample**
+     view). The red one means it isn't there, and plays its YouTube video in the app: one listed on a Discogs
+     release the track's on, or, with a free YouTube key from Google (**Settings → YouTube videos**, 100
+     searches a day), one the app finds on YouTube itself, which is many more. Once there turns out to be
+     none, the button fades and searches YouTube instead. **Play all** plays a show on your Spotify app (Premium), and **Sample**
      plays 30 seconds of each track. **All tracks** is one list to search and sort.
      **Paste a tracklist** for DJs who only post theirs on Facebook or Instagram, like Luke Una (his
      Mixcloud and Worldwide FM shows have none, and apps can't read Facebook or Instagram posts): copy
@@ -288,9 +300,14 @@ css/djs.css           Its styles
 js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
 js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
-js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs or a webshop
+js/ytsearch.js        finding a song's video on YouTube, with your own key
+js/welcome.js         getting a new person going: Home Screen, Spotify, Discogs (partly tested)
+css/welcome.css       its styles
+js/shops.js           shop list, My shops, OpenStreetMap search, linking shops to Discogs or a webshop
+js/mapgrid.js         shops close together on the map, as one marker (pure, tested)
+data/world-shops.json every record shop on OpenStreetMap (© OpenStreetMap contributors, ODbL)
 data/known-shops.json shops already linked (so they show without an OpenStreetMap search), and online shops
-tools/                find_discogs_links.py (link a city's shops), make_icons.py
+tools/                find_discogs_links.py (link a city's shops), world_shops.py (the map's shops), make_icons.py
 ```
 
 Run the tests (Node 20+):
@@ -308,6 +325,13 @@ python3 -m http.server 8000 --bind 127.0.0.1
 Then open http://127.0.0.1:8000. Spotify sign-in only works from addresses registered in the Spotify
 app's settings. For local testing you can put `{"discogsToken": "...", "spotifyAccessToken": "...",
 "spotifyExpiresAt": <ms>}` in `dev-config.json`, which is git-ignored and only read on 127.0.0.1.
+
+Get the world's record shops again, every month or two (after 60 days the app also looks for newer ones itself,
+wherever you zoom in):
+
+```bash
+python3 tools/world_shops.py
+```
 
 Link the record shops in a new area (south, west, north, east):
 

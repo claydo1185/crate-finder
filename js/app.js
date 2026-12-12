@@ -2,8 +2,11 @@
 import * as sp from "./spotify.js";
 import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
+import { groupPoints } from "./mapgrid.js";
 import * as pv from "./preview.js";
 import * as djs from "./djs.js";
+import * as yt from "./ytsearch.js";
+import { createWelcome, lookingAround } from "./welcome.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
   FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant, searchTerms, searchText, searchMatches,
@@ -64,10 +67,11 @@ document.addEventListener("scroll", (e) => {
 }, { capture: true, passive: true });
 
 let toastTimer;
-/** link: {href, label} adds a link after the message; web: true keeps it on the website (see openOut). */
+/** link: {href, label} adds a link after the message; web: true keeps it on the website (see openOut), here: true in the app. */
 function toast(message, ms = 3500, link = null) {
   const el = $("#toast");
-  if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener"${link.web ? html` data-web` : ""}>${link.label}</a>`);
+  if (link?.here) render(el, html`${message} <a href="${link.href}">${link.label}</a>`);
+  else if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener"${link.web ? html` data-web` : ""}>${link.label}</a>`);
   else el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);
@@ -198,6 +202,7 @@ function getDjIndex() {
 // Router
 
 const views = ["map", "results", "shops", "djs", "bargains", "settings", "setup"];
+const NEEDS_ACCOUNTS = ["results", "bargains"]; // Spotify and Discogs
 let route = { name: "map", arg: "" };
 
 const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -256,23 +261,30 @@ async function onRoute() {
     pv.stop();
     nowPlaying = { key: "", via: "" };
   }
-  if (!ready() && !["settings", "setup"].includes(route.name)) route = { name: "setup", arg: "" };
+  // Somebody new starts at setup. Looking around first, only shops' records need it.
+  if (!ready() && (NEEDS_ACCOUNTS.includes(route.name) || (!lookingAround() && route.name !== "settings" && route.name !== "setup"))) {
+    route = { name: "setup", arg: location.hash };
+  } else if (ready() && route.name === "setup") {
+    go(route.arg || "#/map");
+    return;
+  }
   for (const v of views) $(`#view-${v}`).hidden = v !== route.name;
-  $("#tabs").hidden = route.name === "setup";
+  $("#tabs").hidden = route.name === "setup" && !lookingAround();
   for (const a of document.querySelectorAll("#tabs a")) {
-    a.classList.toggle("on", a.dataset.tab === route.name || (route.name === "results" && a.dataset.tab === "shops"));
+    a.classList.toggle("on", a.dataset.tab === route.name || (route.name === "results" && a.dataset.tab === "shops")
+      || (route.name === "setup" && route.arg === `#/${a.dataset.tab}`));
   }
   if (route.name !== "map") closeSheet();
   if (route.name !== "shops") stopShopCheck();
   if (route.name !== "shops" && route.name !== "results") stockIndex.clear();
   huntBadge(); // a hunt carries on while you use the rest of the app
-  if (route.name === "map") showMap();
+  if (route.name === "map") showMap(route.arg);
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
   if (route.name === "djs") djView.open(route.arg);
   if (route.name === "bargains") renderBargains();
   if (route.name === "settings") renderAccounts($("#view-settings"), false);
-  if (route.name === "setup") renderAccounts($("#view-setup"), true);
+  if (route.name === "setup") welcome.open(route.arg);
 }
 
 const go = (hash) => {
@@ -285,7 +297,7 @@ const go = (hash) => {
 
 let discogsUser = prefs.get("discogsUser", "");
 
-async function renderAccounts(el, setup) {
+async function renderAccounts(el) {
   const spotifyOk = sp.isSignedIn();
   const discogsOk = !!dg.getToken();
   const who = spotifyOk ? prefs.get("spotifyMe")?.name : "";
@@ -296,13 +308,11 @@ async function renderAccounts(el, setup) {
 
   render(el, html`
     <header class="page-head">
-      ${setup ? html`<div class="hero"><span class="logo big" aria-hidden="true"></span>
-        <h1>Crate Finder</h1><p>Walk into a record shop, tap it on the map, and see which of its records are on your Spotify playlists.</p></div>`
-        : html`<h1>Settings</h1>`}
+      <h1>Settings</h1>
       ${iosBrowserTab() ? html`<div class="tip">
-        <b>On iPhone, add Crate Finder to your Home Screen${setup ? " first" : ""}.</b>
-        Tap the Share button (the square with an arrow), then <b>Add to Home Screen</b>. Open it from there${setup ? " and set it up" : ""}:
-        it opens like an app and stays signed in. ${setup ? "" : "The Home Screen app keeps its own sign-ins, so you'll connect Spotify and Discogs once more there."}
+        <b>On iPhone, add Crate Finder to your Home Screen.</b>
+        Tap the Share button (the square with an arrow), then <b>Add to Home Screen</b>. Open it from there:
+        it opens like an app and stays signed in. The Home Screen app keeps its own sign-ins, so you'll connect Spotify and Discogs once more there.
       </div>` : ""}
     </header>
 
@@ -310,9 +320,9 @@ async function renderAccounts(el, setup) {
       <h2><span class="step ${spotifyOk ? "ok" : ""}">1</span> Spotify</h2>
       ${spotifyOk
         ? html`<p>Connected${who ? html` as <b>${who}</b>` : ""}.</p>
-          ${!setup && !sp.canPlay() ? html`<p class="muted small">To play full songs on your Spotify app without leaving
+          ${!sp.canPlay() ? html`<p class="muted small">To play full songs on your Spotify app without leaving
             Crate Finder (Spotify Premium), <button class="link" data-act="sp-in" type="button">reconnect Spotify</button>.</p>` : ""}
-          ${setup ? "" : html`<button class="link" data-act="sp-out" type="button">Disconnect Spotify</button>`}`
+          <button class="link" data-act="sp-out" type="button">Disconnect Spotify</button>`
         : html`<p>So the app can read your playlists, and play full songs on your Spotify app. Nothing is changed in your Spotify.</p>
           <button class="primary" data-act="sp-in" type="button">Connect Spotify</button>`}
     </section>
@@ -321,17 +331,8 @@ async function renderAccounts(el, setup) {
       <h2><span class="step ${discogsOk ? "ok" : ""}">2</span> Discogs</h2>
       ${discogsOk
         ? html`<p>Connected${discogsUser ? html` as <b>${discogsUser}</b>` : ""}.</p>
-          ${setup ? "" : html`<button class="link" data-act="dg-out" type="button">Remove Discogs token</button>`}`
-        : html`<p>Discogs asks each person for their own key to read shop stock. It takes a minute:</p>
-          <ol class="howto">
-            <li>Open <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Discogs → Settings → Developers</a> (sign in if asked).</li>
-            <li>Tap <b>Generate new token</b> and copy it.</li>
-            <li>Paste it here. It stays on this phone.</li>
-          </ol>
-          <form class="row" data-form="token">
-            <input name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your Discogs token" required>
-            <button class="primary" type="submit">Save</button>
-          </form>`}
+          <button class="link" data-act="dg-out" type="button">Remove Discogs key</button>`
+        : html`<p>Discogs gives each person their own free key, to read shops' stock.</p>${welcome.keySteps()}`}
     </section>
 
     <section class="card-block">
@@ -366,8 +367,7 @@ async function renderAccounts(el, setup) {
           </div>` : ""}`}
     </section>
 
-    ${setup ? html`<button class="primary big wide" data-act="done" type="button" ${ready() ? "" : html`disabled`}>Find a record shop</button>`
-      : html`<section class="card-block">
+    <section class="card-block">
         <h2>DJs you follow</h2>
         <p class="muted small">Everything they played is on the <b>DJs</b> tab, show by show. Records of theirs show on a shop's page too, under <b>Played by your DJs</b>.
           The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB, checked for new shows every 6 hours.
@@ -380,36 +380,74 @@ async function renderAccounts(el, setup) {
           <button class="primary" type="submit">Add</button>
         </form>
       </section>
+      <section class="card-block" id="youtube">
+        <h2>YouTube videos</h2>
+        ${yt.hasKey() ? html`<p>Connected. Tracks that aren't on Spotify play their YouTube video in the app, up to 100 new ones a day.</p>
+          <button class="link" data-act="yt-out" type="button">Remove YouTube key</button>`
+          : html`<p>Optional. Tracks that aren't on Spotify play their YouTube video here, when Discogs lists one. With a free key from Google, the app can search YouTube itself and find many more:</p>
+          <ol class="howto">
+            <li>Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API</a>, sign in with Google, make a project if it asks, and tap <b>Enable</b>.</li>
+            <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, then <b>Create credentials</b> → <b>API key</b>. If it asks what the key is for, choose <b>YouTube Data API v3</b>.</li>
+            <li>Copy the key and paste it here. It stays on this phone.</li>
+          </ol>
+          <form class="row" data-form="youtube">
+            <input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your YouTube key" aria-label="YouTube key" required>
+            <button class="primary" type="submit">Save</button>
+          </form>`}
+      </section>
       <section class="card-block">
         <h2>Saved data</h2>
         <p class="muted">Shop stock is saved for a week so the next visit is instant.</p>
         <button class="link" data-act="clear" type="button">Clear saved shop stock and playlists</button>
       </section>
       <p class="muted small about">Crate Finder uses the Discogs and Spotify APIs and map data from OpenStreetMap. It isn't made by Discogs or Spotify. Your keys stay in this browser.${
-        runningDate ? ` This version was published ${new Date(runningDate).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>`}
+        runningDate ? ` This version was published ${new Date(runningDate).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
   `);
 
-  if (!setup) drawDjs(el);
+  drawDjs(el);
   if (spotifyOk && !list) {
     try {
       await sp.playlists();
-      if (!el.hidden) renderAccounts(el, setup);
+      if (!el.hidden) renderAccounts(el);
     } catch (err) {
       handleError(err);
     }
   }
-  if (spotifyOk && !prefs.get("spotifyMe")) sp.me().then(() => !el.hidden && renderAccounts(el, setup)).catch(() => {});
+  if (spotifyOk && !prefs.get("spotifyMe")) sp.me().then(() => !el.hidden && renderAccounts(el)).catch(() => {});
+}
+
+/** Check a Discogs key and keep it. Resolves to whether Discogs took it. */
+async function connectDiscogs(key) {
+  dg.setToken(key);
+  try {
+    const me = await dg.identity();
+    discogsUser = me.username;
+    prefs.set("discogsUser", discogsUser);
+    return true;
+  } catch (err) {
+    dg.setToken("");
+    toast(err.status === 401 ? "Discogs didn't accept that key. Copy it again, or tap Generate new token for another." : err.message, 6000);
+    return false;
+  }
+}
+
+async function onSettingsKey(act, el, value) {
+  if (await welcome.onKey(act, $("#view-settings"), value)) toast(`Discogs connected as ${discogsUser}.`);
+  if (act !== "open-discogs") renderAccounts(el);
+  else setTimeout(() => renderAccounts(el), 600); // not under the tap
 }
 
 function onAccountsClick(e) {
+  const keyAct = e.target.closest("[data-key]")?.dataset.key;
+  if (keyAct) return void onSettingsKey(keyAct, e.currentTarget);
   const act = e.target.closest("[data-act]")?.dataset.act;
   if (!act) return;
   const el = e.currentTarget;
-  const setup = el.id === "view-setup";
-  const rerender = () => renderAccounts(el, setup);
+  const rerender = () => renderAccounts(el);
   if (act === "sp-in") sp.login();
   if (act === "sp-out") { sp.signOut(); rerender(); }
   if (act === "dg-out") { stopHunt(); dg.setToken(""); prefs.del("discogsUser"); discogsUser = ""; rerender(); }
+  if (act === "yt-out") { yt.forgetKey(); rerender(); }
   if (act === "pl-all") { prefs.set("skipped", []); prefs.del("selected"); rerender(); }
   if (act === "pl-none") {
     prefs.set("skipped", (sp.cachedPlaylists() || []).filter((p) => p.readable).map((p) => p.id));
@@ -433,7 +471,6 @@ function onAccountsClick(e) {
     djs.forgetPasted(dj).then(() => drawDjs(el));
     toast(`Forgot the tracklists you pasted for ${dj.name}.`);
   }
-  if (act === "done") go("#/map");
   if (act === "clear") {
     stopHunt();
     bz.market.clear();
@@ -460,7 +497,7 @@ function onAccountsChange(e) {
   prefs.set("skipped", [...skipped]);
 }
 
-async function onAccountsSubmit(e) {
+function onAccountsSubmit(e) {
   if (e.target.dataset.form === "dj") {
     addDj(e);
     return;
@@ -469,25 +506,31 @@ async function onAccountsSubmit(e) {
     savePaste(e);
     return;
   }
-  if (e.target.dataset.form !== "token") return;
+  if (e.target.dataset.form === "youtube") {
+    saveYoutubeKey(e);
+    return;
+  }
+  if (e.target.dataset.form === "key") {
+    e.preventDefault();
+    onSettingsKey("typed", e.currentTarget, e.target.elements.key.value);
+  }
+}
+
+async function saveYoutubeKey(e) {
   e.preventDefault();
   const el = e.currentTarget;
-  const input = e.target.elements.token;
-  const value = input.value.trim();
-  if (!value) return;
+  const key = e.target.elements.key.value.trim();
   const button = e.target.querySelector("button");
+  if (!key) return;
   button.disabled = true;
-  dg.setToken(value);
   try {
-    const me = await dg.identity();
-    discogsUser = me.username;
-    prefs.set("discogsUser", discogsUser);
-    toast(`Discogs connected as ${me.username}.`);
+    await yt.saveKey(key);
+    toast("YouTube connected.");
+    renderAccounts(el);
   } catch (err) {
-    dg.setToken("");
-    toast(err.status === 401 ? "Discogs didn't accept that token. Copy it again and paste the whole thing." : err.message);
+    toast(err.message, 7000);
+    button.disabled = false;
   }
-  renderAccounts(el, el.id === "view-setup");
 }
 
 /** What Settings says about a DJ: tracks read from their shows (or why there are none), and tracks you pasted. */
@@ -723,35 +766,48 @@ async function addDj(e) {
   }
 }
 
-for (const id of ["#view-setup", "#view-settings"]) {
-  $(id).addEventListener("click", onAccountsClick);
-  $(id).addEventListener("change", onAccountsChange);
-  $(id).addEventListener("input", onPasteInput);
-  $(id).addEventListener("submit", onAccountsSubmit);
-}
+$("#view-settings").addEventListener("click", onAccountsClick);
+$("#view-settings").addEventListener("change", onAccountsChange);
+$("#view-settings").addEventListener("input", onPasteInput);
+$("#view-settings").addEventListener("submit", onAccountsSubmit);
+
+const welcome = createWelcome({
+  el: $("#view-setup"), html, render, raw: (s) => new Html(s), toast, inBrowserTab: iosBrowserTab, connectDiscogs, go,
+});
 
 // ---------------------------------------------------------------------------
 // Map
 
 let map = null;
-const markers = new Map();
+const markers = new Map(); // what's drawn: a shop's key, or a group's -> its marker
 let here = prefs.get("lastPosition", null); // {lat, lon, at}
 let hereMarker = null;
 let areaCtrl = null;
 let sheetShop = null;
 
-function showMap() {
+/** key: a shop to go to and open. */
+function showMap(key = "") {
   if (!window.L) {
-    setTimeout(showMap, 50); // Leaflet is still loading
+    setTimeout(showMap, 50, key); // Leaflet is still loading
     return;
   }
-  if (!map) initMap();
+  if (!map) initMap(!key);
   else map.invalidateSize();
   drawShops();
   checkHere();
+  if (key) showShop(key);
 }
 
-function initMap() {
+async function showShop(key) {
+  await shops.load();
+  if (!shops.get(key)) await shops.loadWorld();
+  const shop = shops.get(key);
+  if (!shop || route.name !== "map") return;
+  if (shops.onMap(shop)) map.setView([shop.lat, shop.lon], Math.max(map.getZoom(), 16), { animate: false });
+  openSheet(key);
+}
+
+function initMap(findMe = true) {
   // Start where you left the map, else where you last were, else the whole world until your
   // location comes in.
   const saved = prefs.get("mapView");
@@ -766,21 +822,31 @@ function initMap() {
     const c = map.getCenter();
     prefs.set("mapView", { center: [c.lat, c.lng], zoom: map.getZoom() });
     $("#map").classList.toggle("near", map.getZoom() >= 16);
-    searchHere();
+    drawShops();
+    searchSoon();
+  });
+  let moved = 0;
+  map.on("move", () => { // shops come in as you drag
+    if (performance.now() - moved < 120) return;
+    moved = performance.now();
+    drawShops();
   });
   map.on("click", () => closeSheet());
   $("#map").classList.toggle("near", map.getZoom() >= 16);
   shops.load().then(() => {
     drawShops();
     checkHere();
-    searchHere();
+  });
+  shops.loadWorld().then(() => {
+    drawShops();
+    searchSoon();
   });
   $("#locate").addEventListener("click", () => locate(true));
-  locate(!saved);
+  locate(!saved && findMe);
 }
 
 function shopIcon(shop) {
-  const linked = shops.isLinked(shop);
+  const linked = shops.isLinked(shop) || shops.isMine(shop);
   return L.divIcon({
     className: "",
     html: fmt(html`<div class="pin ${linked ? "linked" : ""}"><span class="dot"></span><span class="label">${shop.name}</span></div>`),
@@ -788,22 +854,85 @@ function shopIcon(shop) {
   });
 }
 
-function drawShops() {
-  if (!map) return;
-  for (const shop of shops.list()) {
-    if (shop.lat == null) continue;
-    const linked = shops.isLinked(shop);
-    const old = markers.get(shop.key);
-    if (old && old.linked === linked) continue;
-    if (old) old.marker.remove();
-    const marker = L.marker([shop.lat, shop.lon], { icon: shopIcon(shop), zIndexOffset: linked ? 1000 : 0, keyboard: true, title: shop.name })
-      .on("click", (e) => {
-        L.DomEvent.stopPropagation(e);
-        openSheet(shop.key);
-      })
-      .addTo(map);
-    markers.set(shop.key, { marker, linked });
+const APART_PX = 52; // shops closer than this on the screen make one marker, with how many
+const CLOSE_PX = 30; // up close, where they have their names: only when they'd be on top of each other
+const ALL_APART_ZOOM = 18; // from here, every shop has its own
+const YOURS_APART_ZOOM = 10; // and from here, the ones you can check do
+
+function groupIcon(n, yours) {
+  const size = 34 + Math.min(26, Math.round(Math.log2(n) * 2.6));
+  return L.divIcon({
+    className: "",
+    html: fmt(html`<div class="pin many ${yours ? "yours" : ""}" style="--size:${size}px"><span>${num(n)}</span></div>`),
+    iconSize: [0, 0],
+  });
+}
+
+let grouped = { from: "", zoom: 0, groups: [] };
+/** The world's shops as the markers to draw at this zoom: [{x, y, shops, linked}], in pixels on the whole map. */
+function shopGroups() {
+  const zoom = map.getZoom();
+  const linked = new Set(shops.list().filter((s) => shops.isLinked(s) || shops.isMine(s)).map((s) => s.key));
+  const from = [zoom, shops.stamp(), ...linked].join();
+  if (grouped.from !== from) {
+    const points = shops.everywhere().map((shop) => {
+      const { x, y } = map.project([shop.lat, shop.lon], zoom);
+      return { x, y, shop };
+    });
+    const alone = (p) => zoom >= ALL_APART_ZOOM || (zoom >= YOURS_APART_ZOOM && linked.has(p.shop.key));
+    const groups = [...points.filter(alone).map((p) => ({ x: p.x, y: p.y, points: [p] })),
+      ...groupPoints(points.filter((p) => !alone(p)), zoom >= 16 ? CLOSE_PX : APART_PX)];
+    grouped = {
+      from, zoom, groups: groups.map((g) => ({
+        x: g.x, y: g.y, shops: g.points.map((p) => p.shop), yours: g.points.some((p) => linked.has(p.shop.key)),
+      })),
+    };
   }
+  return grouped.groups;
+}
+
+/** Draw the shops in view, and a bit around it so they're there as you drag. */
+function drawShops() {
+  if (!map || !Number.isInteger(map.getZoom())) return; // mid-pinch
+  const zoom = map.getZoom();
+  const view = map.getPixelBounds();
+  const [w, h] = [view.max.x - view.min.x, view.max.y - view.min.y];
+  const within = (g, pad) => g.x > view.min.x - w * pad && g.x < view.max.x + w * pad && g.y > view.min.y - h * pad && g.y < view.max.y + h * pad;
+  const wanted = new Map();
+  let inView = 0;
+  for (const g of shopGroups()) {
+    if (!within(g, 0.6)) continue;
+    if (within(g, 0)) inView += g.shops.length;
+    const one = g.shops.length === 1;
+    wanted.set(one ? `${g.shops[0].key}|${g.yours}` : `${zoom}|${g.shops[0].key}|${g.shops.length}|${g.yours}`, g);
+  }
+  for (const [key, marker] of markers) {
+    if (wanted.has(key)) continue;
+    marker.remove();
+    markers.delete(key);
+  }
+  for (const [key, g] of wanted) {
+    if (markers.has(key)) continue;
+    const [shop] = g.shops;
+    const one = g.shops.length === 1;
+    const marker = L.marker(one ? [shop.lat, shop.lon] : map.unproject([g.x, g.y], zoom), {
+      icon: one ? shopIcon(shop) : groupIcon(g.shops.length, g.yours), zIndexOffset: g.yours ? 1000 : one ? 0 : 500, keyboard: true,
+      title: one ? shop.name : plural(g.shops.length, "record shop"),
+    }).on("click", (e) => {
+      L.DomEvent.stopPropagation(e);
+      if (one) openSheet(shop.key);
+      else openGroup(g);
+    }).addTo(map);
+    markers.set(key, marker);
+  }
+  if (shops.hasWorld()) mapStatus(inView ? plural(inView, "record shop") : "No record shops here");
+  else if (zoom < 12) mapStatus("Zoom in to find record shops");
+}
+
+/** Tap a group: go in to where its shops come apart. */
+function openGroup(g) {
+  const box = L.latLngBounds(g.shops.map((s) => [s.lat, s.lon]));
+  map.setView(box.getCenter(), Math.min(18, Math.max(map.getZoom() + 1, map.getBoundsZoom(box, false, L.point(60, 120)))));
 }
 
 function mapStatus(text) {
@@ -812,23 +941,27 @@ function mapStatus(text) {
   el.hidden = !text;
 }
 
+let searchTimer = 0;
+/** Look for shops newer than the app's own list, once the map's been still a moment. */
+function searchSoon() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(searchHere, 600);
+}
+
 async function searchHere() {
-  if (!map) return;
-  if (map.getZoom() < 12) {
-    mapStatus("Zoom in to find record shops");
-    return;
-  }
+  if (!map || map.getZoom() < 12) return;
   const b = map.getBounds();
   areaCtrl?.abort();
   areaCtrl = new AbortController();
   const ctrl = areaCtrl;
-  const timer = setTimeout(() => mapStatus("Finding record shops…"), 400);
+  const quiet = shops.hasWorld(); // these are only extras then
+  const timer = setTimeout(() => { if (!quiet) mapStatus("Finding record shops…"); }, 400);
   try {
     const asked = await shops.searchArea(b.getSouth(), b.getWest(), b.getNorth(), b.getEast(), { signal: ctrl.signal });
     if (asked) drawShops();
-    mapStatus("");
+    if (!quiet) mapStatus("");
   } catch (err) {
-    if (err.name !== "AbortError") mapStatus(err.message);
+    if (err.name !== "AbortError" && !quiet) mapStatus(err.message);
   } finally {
     clearTimeout(timer);
   }
@@ -892,6 +1025,10 @@ async function openSheet(key) {
   sheetCtrl = new AbortController();
   sheetShop = shop;
   $("#sheet").hidden = false;
+  if (!ready()) {
+    renderSheet(shop, { state: "connect" });
+    return;
+  }
   renderSheet(shop, { state: shops.isLinked(shop) ? "linked" : "searching" });
   if (shops.isLinked(shop)) {
     loadSellerInfo(shop, sheetCtrl.signal);
@@ -949,6 +1086,22 @@ function sellerLine(u) {
     <span class="muted">${num(u.num_for_sale)} for sale${rating}${u.location ? html` · ${u.location}` : ""}</span></li>`;
 }
 
+/** Put the shop in My shops, or take it out. */
+function mineButton(shop) {
+  const yes = shops.isMine(shop);
+  return html`<button class="secondary wide mine ${yes ? "on" : ""}" data-act="mine" type="button" aria-pressed="${yes ? "true" : "false"}">${yes ? "✓ In My shops" : "+ Add to My shops"}</button>`;
+}
+
+/** From a shop's sheet or its records. Redraws the button it was tapped on. */
+function toggleMine(shop, btn) {
+  const yes = !shops.isMine(shop);
+  shops.setMine(shop, yes);
+  shopsDrawn = { head: "", list: "" };
+  drawShops();
+  if (btn.classList.contains("mine")) btn.outerHTML = fmt(mineButton(shop));
+  toast(yes ? `${shop.name} is in My shops.` : `${shop.name} is out of My shops.`, 3000, yes ? { href: "#/shops", label: "See My shops", here: true } : null);
+}
+
 function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
   const dist = here && shops.onMap(shop) && Date.now() - here.at < 3600e3 ? shops.formatDistance(shops.distanceM(here, shop)) : "";
   const site = safeUrl(shop.website.startsWith("http") ? shop.website.replace(/^http:/, "https:") : shop.website ? `https://${shop.website}` : "");
@@ -965,14 +1118,19 @@ function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
     <p class="muted small">On discogs.com, open the shop's seller page and copy its address, e.g. discogs.com/seller/<i>name</i>.
       Or paste their webshop's address, if it runs on Common Ground (its pages say so at the bottom).</p>`;
   let body;
-  if (state === "linked") {
+  if (state === "connect") {
+    const back = shops.isLinked(shop) ? `#/results/${encodeURIComponent(shop.key)}` : `#/setup/${encodeURIComponent(`#/map/${encodeURIComponent(shop.key)}`)}`;
+    body = html`<p>See which of its records are on your playlists. You'll need to connect Spotify and Discogs, once.</p>
+      <a class="primary big wide" href="${back}">Connect</a>${mineButton(shop)}`;
+  } else if (state === "linked") {
     body = html`
       <ul class="sellers">${info.length ? info.map(sellerLine) : shops.linksFor(shop).map((u) => html`<li><b>${u}</b></li>`)}</ul>
       <a class="primary big wide" href="#/results/${encodeURIComponent(shop.key)}">Check my playlists</a>
+      ${mineButton(shop)}
       <details class="change"><summary>Wrong shop?</summary>${linkForm}
         <button class="link" data-act="unlink" type="button">Unlink this shop</button></details>`;
   } else if (state === "searching") {
-    body = html`<p class="searching"><span class="spinner"></span> Looking for this shop's stock online…</p>`;
+    body = html`<p class="searching"><span class="spinner"></span> Looking for this shop's stock online…</p>${mineButton(shop)}`;
   } else if (state === "ask") {
     body = html`<p><b>Is this their ${candidates.every((u) => u.webshop) ? "webshop" : candidates.some((u) => u.webshop) ? "shop online" : "Discogs shop"}?</b></p>
       <ul class="candidates">${candidates.map((u) => html`<li>
@@ -981,9 +1139,11 @@ function renderSheet(shop, { state, info = [], candidates = [], error = "" }) {
           <div class="muted small">${[u.webshop ? "Webshop" : u.location, forSale(u), siteDomain(u.home_page)].filter(Boolean).join(" · ")}</div></div>
         <div class="yn"><button class="primary" data-act="yes" data-user="${u.username}" type="button">Yes</button>
           <button data-act="no" data-user="${u.username}" type="button">No</button></div></li>`)}</ul>
+      ${mineButton(shop)}
       <details class="change"><summary>It's a different account</summary>${linkForm}</details>`;
   } else {
-    body = html`<p>${error || "Couldn't find this shop's stock online automatically."}</p>${linkForm}`;
+    body = html`<p>${error || "Couldn't find this shop's stock online, so its records can't be checked."}</p>${mineButton(shop)}
+      <details class="change"><summary>Know where they list their records?</summary>${linkForm}</details>`;
   }
   render($("#sheet"), html`${head}${body}`);
 }
@@ -994,6 +1154,7 @@ $("#sheet").addEventListener("click", (e) => {
   const shop = sheetShop;
   const act = btn.dataset.act;
   if (act === "close") closeSheet();
+  if (act === "mine") toggleMine(shop, btn);
   if (act === "yes") {
     shops.setLinks(shop, [...new Set([...shops.linksFor(shop), btn.dataset.user])]);
     drawShops();
@@ -1320,18 +1481,68 @@ function youtubeLink(target) {
   return { href: youtubeSearchUrl(artist, target.song || target.title), label: "Search YouTube" };
 }
 
-/** The record's own YouTube video, from its Discogs page (see pv.findVideo), or null. */
+/** The record's own YouTube video, from its Discogs page (see pv.findVideo); null when there's none, undefined when nobody could be asked. */
 async function videoFor(target) {
   try {
     const releaseId = target.releaseId || (target.listing ? await dg.releaseOf(target.listing) : null);
+    if (target.byName) return await pv.findSongVideo({ song: target.song, artist: target.songArtists, releaseId });
     return await pv.findVideo({
       releaseId, song: target.song || target.fallback?.name || "", title: target.title,
       artist: target.songArtists?.length ? target.songArtists : target.artist,
     });
   } catch (err) {
     if (err.name === "AbortError") throw err;
-    return null; // Discogs couldn't be asked: the toast offers a YouTube search instead
+    return undefined; // Discogs couldn't be asked: the toast offers a YouTube search instead
   }
+}
+
+/** What to add when there's no video: how to find more, for someone without a YouTube key. Said once. */
+function moreVideos() {
+  if (yt.hasKey() || prefs.get("ytKeyTip")) return "";
+  prefs.set("ytKeyTip", true);
+  return " A free YouTube key finds many more: see Settings.";
+}
+
+/**
+ * Find the target's video and play it in the player above the tabs. none(): what to say when there isn't one.
+ * Resolves false only when it has none: not when it couldn't be looked for.
+ */
+async function playItsVideo(key, target, none) {
+  const spotify = sp.isSignedIn() && !target.notOnSpotify;
+  if (spotify) findOnSpotify(target); // for the player's Spotify button
+  const video = await videoFor(target);
+  if (nowPlaying.key !== key) return true; // you tapped something else meanwhile
+  if (!video) {
+    setPlaying("", "");
+    toast(video === undefined && target.byName ? "Couldn't look for its video just now. Try again in a minute." : none(), 7000, youtubeLink(target));
+    return video === undefined;
+  }
+  setPlaying(key, "preview");
+  const artist = [].concat(target.songArtists?.length ? target.songArtists : target.artist).filter(Boolean)[0] || "";
+  // YouTube stops when the phone locks or you leave the app; the Spotify app keeps going.
+  const onSpotify = spotify ? () => playOnSpotify(key, target) : null;
+  const started = await pv.playVideo(video, { artist, onSpotify });
+  if (nowPlaying.key !== key) return true;
+  const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
+  if (!started) toast(`Tap the video to play “${video.title}”${wanted}.`, 5000);
+  else if (wanted) toast(`Playing “${video.title}”${wanted}.`, 4000);
+  else if (onSpotify && !prefs.get("ytLockTip")) {
+    prefs.set("ytLockTip", true);
+    toast("YouTube stops when your phone locks. To keep listening, tap Spotify on the player.", 6000);
+  }
+  return true;
+}
+
+/** Tap a song's YouTube button: play (or stop) its video here. Resolves false when there's none to play. */
+async function tapVideo(key, target) {
+  if (nowPlaying.key === key && (pv.videoOpen() || nowPlaying.via === "loading")) { // not its 30-second preview
+    stopPlaying();
+    return true;
+  }
+  if (nowPlaying.via === "spotify") sp.pause().catch(() => {});
+  else pv.stop();
+  setPlaying(key, "loading");
+  return playItsVideo(key, target, () => `No video found that plays here.${moreVideos()}`);
 }
 
 /** Tap a cover: play (or stop) a preview of the record's song: Deezer's, else the record's video on YouTube. */
@@ -1359,28 +1570,8 @@ async function tapCover(key, target) {
     }
     if (nowPlaying.key !== key) return; // you tapped something else meanwhile
     if (!found) {
-      findOnSpotify(target); // for the player's Spotify button
-      const video = await videoFor(target);
-      if (nowPlaying.key !== key) return;
-      if (!video) {
-        setPlaying("", "");
-        toast(deezerError?.message || (target.releaseId || target.listing ? "No preview on Deezer, and no video on the record's Discogs page." : "Deezer has no preview of this one."),
-          6000, youtubeLink(target));
-        return;
-      }
-      setPlaying(key, "preview");
-      const artist = [].concat(target.songArtists?.length ? target.songArtists : target.artist).filter(Boolean)[0] || "";
-      // YouTube stops when the phone locks or you leave the app; the Spotify app keeps going.
-      const onSpotify = sp.isSignedIn() ? () => playOnSpotify(key, target) : null;
-      const started = await pv.playVideo(video, { artist, onSpotify });
-      if (nowPlaying.key !== key) return;
-      const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
-      if (!started) toast(`Tap the video to play “${video.title}”${wanted}.`, 5000);
-      else if (wanted) toast(`Playing “${video.title}”${wanted}.`, 4000);
-      else if (onSpotify && !prefs.get("ytLockTip")) {
-        prefs.set("ytLockTip", true);
-        toast("YouTube stops when your phone locks. To keep listening, tap Spotify on the player.", 6000);
-      }
+      await playItsVideo(key, target, () => deezerError?.message || (target.byName ? `No preview or video to play here.${moreVideos()}`
+        : "No preview on Deezer, and no video on the record's Discogs page."));
       return;
     }
     await pv.play(found.url);
@@ -1835,10 +2026,12 @@ function renderResults(r, force = false) {
   const nothingYet = !records.length && !artists.length && !wants.length && !djRecords.length;
   const anyMatches = everything.records.length > 0 || everything.artists.length > 0 || wantsAll.length > 0 || djAll.length > 0;
   const hiddenByFormat = nothingYet && anyMatches; // there are matches, just not in this format
+  const mine = shops.isMine(r.shop);
   const head = html`
     <header class="results-head">
       <a class="back" href="#/map" aria-label="Back to map">‹</a>
       <div class="titles"><h1>${r.shop.name}</h1><p class="muted small">${sellerInfo}</p></div>
+      ${mine ? "" : html`<button class="icon" data-act="mine" type="button" aria-label="Add to My shops" title="Add to My shops">+</button>`}
       <a class="icon" href="#/bargains/${encodeURIComponent(r.shop.key)}" aria-label="Bargains in this shop" title="Bargains in this shop">${TAG_ICON}</a>
       <button class="icon" data-act="reload" type="button" aria-label="Reload all stock" title="Reload all stock" ${t.done ? "" : html`disabled`}>↻</button>
     </header>`;
@@ -2048,6 +2241,11 @@ $("#view-results").addEventListener("click", (e) => {
     renderResults(r, true);
     return;
   }
+  if (e.target.closest("[data-act=mine]")) {
+    toggleMine(r.shop, e.target);
+    renderResults(r, true);
+    return;
+  }
   if (e.target.closest("[data-act=reload]")) {
     // Read in full, keeping the saved stock until then: it says which records are new.
     dg.forgetWantlist(discogsUser).then(() => {
@@ -2183,8 +2381,9 @@ let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, f
 let shopsDrawn = { head: "", list: "" };
 let shopsOrder = []; // the order the list was last drawn in: kept while counts come in, so rows don't move
 
+/** My shops whose stock the app can read. */
 function linkedShops() {
-  return shops.list().filter((s) => shops.isLinked(s));
+  return shops.list().filter((s) => shops.isLinked(s) && shops.isMine(s));
 }
 
 /** Linked shops you can walk into (online shops aren't near anywhere), nearest first when that's known. */
@@ -2286,7 +2485,7 @@ async function renderShops() {
     <div id="shops-head"></div>
     <p id="shops-status" class="status muted small"></p>
     <ul id="shops-list" class="shop-list"></ul>
-    <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>`);
+    <p class="muted small">Missing a shop? Tap it on the <a href="#/map">map</a>, then <b>Add to My shops</b>.</p>`);
   shopsUpdating = true;
   drawMyShops(); // the counts from last time, straight away
   if (search.q) runSearch(); // what you were looking for before you opened a shop
@@ -2334,6 +2533,7 @@ function drawMyShops(force = false) {
   const online = settle(linkedShops().filter((s) => !shops.onMap(s))
     .sort((a, b) => count(b) - count(a) || b.wants - a.wants || a.name.localeCompare(b.name)));
   const list = [...walkIn, ...online];
+  const offline = shops.list().filter((s) => shops.isMine(s) && !shops.isLinked(s)).sort((a, b) => dist(a) - dist(b) || a.name.localeCompare(b.name));
   const top = walkIn.reduce((m, x) => (count(x) > count(m || {}) ? x : m), null);
   const best = sortBy === "records" && top && count(top) > 0 ? top.key : null;
 
@@ -2352,7 +2552,7 @@ function drawMyShops(force = false) {
   const status = $("#shops-status", el);
   status.textContent = c
     ? `Checking ${c.list[c.i]?.name || ""}… ${c.pct}% · shop ${c.i + 1} of ${c.list.length}. Keep this screen open.`
-    : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : shopCheckSummary);
+    : !ready() ? "" : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : shopCheckSummary);
   status.hidden = !status.textContent;
 
   // Shops with records from your playlists that are new since you last looked, most first.
@@ -2369,7 +2569,7 @@ function drawMyShops(force = false) {
     const failed = c?.failed.get(s.key) || shopCheckFailed.get(s.key);
     const line = [
       shops.onMap(s) ? here && shops.formatDistance(dist(s)) : `Online${s.address ? ` · ${s.address}` : ""}`,
-      s.wants ? `${num(s.wants)} of your wants` : "",
+      s.wants && shops.pickedByOwner() ? `${num(s.wants)} of your wants` : "",
       n?.artists ? `${num(n.artists)} by your artists` : "",
       n?.djs ? `${num(n.djs)} played by your DJs` : "",
       failed || (n ? `checked ${ago(n.at)}` : "not checked yet"),
@@ -2389,10 +2589,26 @@ function drawMyShops(force = false) {
     ...walkIn.map((s) => [s.key, row(s)]),
     ...(online.length ? [["online", html`<li class="group">
       <h2>Online shops <span class="count">${online.length}</span></h2>
-      <p class="muted small">Discogs sellers with the most records from your wantlist, most first (counted in December 2026).
+      <p class="muted small">${shops.pickedByOwner() ? "Discogs sellers with the most records from your wantlist, most first (counted in December 2026)." : "Discogs sellers who post their records."}
         You can't walk in, so they aren't in “Check all shops” or the Bargains hunt near you: tap one to check it.</p></li>`],
     ...online.map((s) => [s.key, row(s)])] : []),
-  ] : [["empty", html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`]];
+  ] : offline.length && !ready() ? [] : [["empty", html`<li class="empty"><p>${offline.length ? "Nothing to check yet." : "No shops yet."} Tap one on the map, then <b>Add to My shops</b>.</p>
+      <a class="primary" href="#/map">Find a shop</a></li>`]];
+  if (offline.length) {
+    items.push(["offline", html`<li class="group"><h2>${ready() ? "Stock not found" : "Added by you"} <span class="count">${offline.length}</span></h2>
+      <p class="muted small">${ready() ? "The app hasn't found where these shops list their records. Tap one to look again, or to give it a link."
+        : html`To see which of their records are on your playlists, <a href="#/setup/${encodeURIComponent("#/shops")}">connect Spotify and Discogs</a>.`}</p></li>`], ...offline.map((s) => [s.key, html`<li>
+      <a href="#/map/${encodeURIComponent(s.key)}"><span class="info"><b>${s.name}</b>
+        <span class="muted small">${[here && shops.formatDistance(dist(s)), s.address].filter(Boolean).join(" · ")}</span></span><span class="go">Map ›</span></a></li>`]));
+  }
+  if (!shops.onlineIn() && ready()) {
+    const n = shops.list().filter((s) => !shops.onMap(s) && s.discogs?.length).length;
+    if (n) {
+      items.push(["add-online", html`<li class="group"><h2>Online shops</h2>
+        <p class="muted small">${num(n)} Discogs sellers who post their records. You can check them against your playlists like any shop.</p>
+        <button class="secondary wide" data-act="add-online" type="button">Add them all</button></li>`]);
+    }
+  }
   const listSig = items.map(([k, h]) => `${k}\n${fmt(h)}`).join("\n");
   if (listSig !== shopsDrawn.list) {
     if (!force && busy()) {
@@ -2527,6 +2743,11 @@ $("#view-shops").addEventListener("click", (e) => {
   }
   const fresh = e.target.closest("[data-new]");
   if (fresh) openWith = { key: fresh.dataset.new, filter: "new" }; // the link opens the shop showing what's new
+  if (e.target.closest("[data-act=add-online]")) {
+    shops.addOnline();
+    renderShops();
+    return;
+  }
   if (e.target.closest("[data-act=stop-check]")) {
     stopShopCheck();
     drawMyShops();
@@ -3284,7 +3505,7 @@ function drawBargains(force = false) {
     const stock = h.stockDone ? 1 : (h.readIdx + h.pct / 100) / Math.max(1, h.nShops);
     bar = Math.min(stock, checked / Math.max(1, bz.groups.length)); // done when the stock is read and every record checked
   } else if (!bz.shops.length) {
-    status = bz.scope ? "The shops you picked aren't linked to Discogs any more. Pick others above." : "No shops yet. Tap a shop on the map to link it.";
+    status = bz.scope ? "The shops you picked aren't linked to Discogs any more. Pick others above." : "No shops yet. Tap one on the map, then Add to My shops.";
   } else if (!bz.pool.length) {
     status = money ? `Crate Finder reads the stock of ${bz.shops.length === 1 ? "the shop" : plural(bz.shops.length, "shop")}, then checks prices on
       Discogs, dearest first: records that could make you £${target} selling them on Discogs. That's every webshop copy, and Discogs
@@ -3737,7 +3958,7 @@ function showStock(song, found, target) {
 }
 
 const djView = createDjView({
-  el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover,
+  el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover, tapVideo,
   playOnSpotify, spotifyLink, spotifyTrouble, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
 });
 
@@ -3833,10 +4054,13 @@ async function devConfig() {
 }
 
 async function start() {
+  shops.settleMine();
   try {
     if (await sp.handleRedirect()) {
       prefs.del("spotifyNoPremium");
-      toast("Spotify connected.");
+      const on = await welcome.checkListed();
+      if (!on) go(`#/setup/${encodeURIComponent(location.hash)}`);
+      else if (dg.getToken()) toast("Spotify connected.");
     }
   } catch (err) {
     handleError(err);

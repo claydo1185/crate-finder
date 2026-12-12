@@ -368,8 +368,10 @@
 }
 .sp svg { width: 24px; height: 24px; fill: currentColor; }
 .sp[data-sp="yes"] { background: #0b0b0b; border-color: #0b0b0b; color: #1ed760; }
-.sp[data-sp="no"] { border-style: dashed; color: var(--muted); padding-top: 3px; }
-@media (prefers-color-scheme: dark) { .sp[data-sp="yes"] { background: #000; border-color: #1ed760; } }
+.sp[data-sp="video"] { background: #0b0b0b; border-color: #0b0b0b; }
+.sp[data-sp="search"] { border-style: dashed; }
+.sp[data-sp="search"] svg { opacity: 0.55; }
+@media (prefers-color-scheme: dark) { .sp[data-sp="yes"] { background: #000; border-color: #1ed760; } .sp[data-sp="video"] { background: #000; border-color: #f00; } }
 .sp:hover { border-color: var(--ink); }
 .sp:active { transform: scale(0.93); }
 .trk.found { animation: spotted 2.2s ease-out; }

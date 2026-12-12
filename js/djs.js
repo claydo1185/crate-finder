@@ -29,6 +29,7 @@ export const TRACKID_SHOWS = {
 export const SHOWS = 30; // each DJ's latest shows that are read
 const NTS_PAGE = 12; // NTS gives at most 12 episodes a request
 const REFRESH_MS = 6 * 3600e3; // look for new shows after 6 hours
+const RETRY_MS = 5 * 60e3; // sooner when some couldn't be read
 const RECHECK_EMPTY_MS = 3 * 864e5; // a show's tracklist can go up a few days after it airs
 export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB" };
 const MIXESDB = "https://www.mixesdb.com/w/api.php";
@@ -546,7 +547,8 @@ async function loadNow(dj, { signal, fresh = false } = {}) {
         shows[i] = await read(eps[i]);
       }
     }));
-    const out = { v: DETAILS, at: Date.now(), shows };
+    const failed = shows.some((s) => s.failed);
+    const out = { v: DETAILS, at: Date.now() - (failed ? REFRESH_MS - RETRY_MS : 0), shows }; // some couldn't be read: again soon
     await idb.set(k, out).catch(() => {});
     return out;
   } catch (err) {

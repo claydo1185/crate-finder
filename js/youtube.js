@@ -78,6 +78,39 @@ export function rankVideos(videos, { song = "", title = "", artist = "" } = {}) 
   return scored.map(({ rank, i, ...v }) => v);
 }
 
+const ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'" };
+
+/** YouTube's search results -> [{id, title, channel}]. Its titles come with HTML's codes in them: "Fresh &amp; Low". */
+export function foundVideos(body) {
+  const plain = (text) => String(text || "").replace(/&(amp|quot|apos|lt|gt|#39);/g, (_, e) => ENTITIES[e]).trim();
+  return (body?.items || []).filter((x) => x?.id?.videoId)
+    .map((x) => ({ id: x.id.videoId, title: plain(x.snippet?.title), channel: plain(x.snippet?.channelTitle) }));
+}
+
+const OTHER_TAKES = ["remix", "live", "cover", "karaoke", "reaction", "slowed", "sped up", "instrumental", "tutorial", "edit", "dub"];
+
+/**
+ * The song's video among search results, or null: {id, title, duration, exact: true}. Its title has to name the
+ * song, and it or its channel ("Fresh And Low - Topic") the artist. Of those, one with the mix wanted comes
+ * first, and other takes of it (a remix or a cover nobody asked for) last; else YouTube's order.
+ */
+export function pickVideo(videos, { song, artist }) {
+  const artists = [].concat(artist).flatMap(artistParts).map(normalize).filter(Boolean);
+  const [want, whole] = [looseKey(song) || normalize(song), normalize(song)];
+  if (!want) return null;
+  const has = (text, words) => ` ${text} `.includes(` ${words} `);
+  const fits = (videos || []).map((v, i) => {
+    const title = normalize(v.title);
+    const channel = normalize(v.channel);
+    // Off with the artist's name first, so a song called after them isn't found in "Artist - Another Song".
+    const rest = artists.reduce((t, a) => (t.startsWith(`${a} `) ? t.slice(a.length + 1) : t), title);
+    if (!has(rest, want) || !artists.some((a) => has(title, a) || has(channel, a))) return null;
+    const other = OTHER_TAKES.filter((w) => has(title, w) && !has(whole, w)).length;
+    return { v, i, score: (has(title, whole) ? 2 : 0) - other };
+  }).filter(Boolean).sort((a, b) => b.score - a.score || a.i - b.i);
+  return fits.length ? { id: fits[0].v.id, title: fits[0].v.title, duration: 0, exact: true } : null;
+}
+
 /** The player's address: YouTube's privacy-enhanced embed, playing straight away where the phone lets it. */
 export function embedUrl(id, origin = "") {
   const q = new URLSearchParams({ autoplay: "1", playsinline: "1", rel: "0", enablejsapi: "1" });

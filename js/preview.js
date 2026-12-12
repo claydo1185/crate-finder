@@ -4,7 +4,8 @@
 // record's own YouTube videos from its Discogs page play in a small player above the tabs.
 import { idb } from "./store.js";
 import { pickPreview, normalize, cleanDiscogsArtist } from "./match.js";
-import { releaseVideos } from "./discogs.js";
+import { releaseVideos, releasesWith } from "./discogs.js";
+import { hasKey, searchVideo } from "./ytsearch.js";
 import { rankVideos, embedUrl, watchUrl } from "./youtube.js";
 
 const KEEP_MS = 7 * 864e5; // what Deezer has for a song hardly changes: remember it for a week
@@ -232,6 +233,44 @@ export async function findVideo({ releaseId, song = "", title = "", artist = "" 
     if (await embeddable(v.id, signal)) return v;
   }
   return null;
+}
+
+const VIDEO_KEEP_MS = 60 * 864e5;
+const NO_VIDEO_KEEP_MS = 7 * 864e5; // someone may add one
+const RELEASES_READ = 3; // a song's on many pressings, which mostly list the same videos
+
+/**
+ * A YouTube video of a song known only by its name (a track a DJ played), or null: {id, title, duration,
+ * exact: true}. From YouTube's search, with a key (see ytsearch.js), else from the releases on Discogs it's
+ * on: releaseId, when one's known, first. What's found is saved; what isn't, until a key could find more.
+ */
+export async function findSongVideo({ song, artist, releaseId = null }, { signal } = {}) {
+  const names = [].concat(artist).map(cleanDiscogsArtist).filter(Boolean);
+  const key = `yt:song:${normalize(`${names[0] || ""} ${song}`)}`;
+  const hit = await idb.get(key).catch(() => null);
+  if (hit && Date.now() - hit.at < (hit.video ? VIDEO_KEEP_MS : NO_VIDEO_KEEP_MS) && (hit.video || hit.searched || !hasKey())) return hit.video;
+  let video = null;
+  let searched = false;
+  if (hasKey()) {
+    try {
+      video = await searchVideo({ song, artist: names }, { signal });
+      searched = true;
+    } catch (err) {
+      if (err.name === "AbortError") throw err; // otherwise Discogs may still have it
+    }
+  }
+  if (!video) {
+    const ids = [releaseId, ...await releasesWith({ song, artist: names.at(-1) || "" }, { signal, priority: true })].filter(Boolean);
+    for (const id of [...new Set(ids)].slice(0, RELEASES_READ)) {
+      const v = await findVideo({ releaseId: id, song, artist: names }, { signal });
+      if (v?.exact) {
+        video = v;
+        break;
+      }
+    }
+  }
+  await idb.set(key, { at: Date.now(), video, searched }).catch(() => {});
+  return video;
 }
 
 let dock = null; // {el, frame, started, onMessage}
