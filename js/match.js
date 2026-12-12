@@ -423,3 +423,30 @@ export function pickPreview(results, { song = "", title = "", artist = "" }) {
   if (!best || bestScore < 0.8) return null;
   return { id: best.trackId ?? null, url: best.previewUrl, name: best.trackName, artist: best.artistName, link: best.trackViewUrl || "" };
 }
+
+/**
+ * What you typed in My shops' record search, as words: "The Burial – Untrue" -> ["burial", "untrue"].
+ * "the" is left out, since Discogs names it in some artists and not others.
+ */
+export function searchTerms(query) {
+  return normalize(query).split(" ").filter((t) => t && t !== "the");
+}
+
+/**
+ * A listing's text to search: its artist, title, label and catalogue number, and the catalogue number
+ * again without spaces, so "hdb001" finds "HDB 001". Worked out once per listing (see searchMatches).
+ */
+export function searchText(l) {
+  const catno = l.catno && l.catno.toLowerCase() !== "none" ? l.catno : "";
+  return ` ${normalize(`${l.artist} ${l.title} ${l.label} ${catno}`)} ${normalize(catno).replace(/ /g, "")}`;
+}
+
+/**
+ * Whether a listing (its searchText) has every word you typed, each at the start of one of its words:
+ * "unt" finds "Untrue", but "rue" doesn't. A word with a digit in it can be anywhere in the catalogue
+ * number, so "001" finds "HDBLP001".
+ */
+export function searchMatches(text, terms) {
+  if (!terms.length) return false;
+  return terms.every((t) => text.includes(` ${t}`) || (/\d/.test(t) && text.slice(text.lastIndexOf(" ")).includes(t)));
+}

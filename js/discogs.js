@@ -3,6 +3,7 @@
 // reads a Discogs seller's stock can read a webshop's the same way: a webshop's id is "cg:<host>".
 import { idb, prefs } from "./store.js";
 import * as cg from "./commonground.js";
+import { releaseVideos as videosOf } from "./youtube.js";
 
 const API = "https://api.discogs.com";
 export const PER_PAGE = 100;
@@ -645,10 +646,14 @@ export async function releaseOf(l, { signal } = {}) {
 /** A release's genres hardly ever change: keep them for months. */
 const GENRES_KEEP_MS = 180 * 864e5;
 
+/** A release's YouTube links can die or be added: look again after a month. */
+const VIDEOS_KEEP_MS = 30 * 864e5;
+
 /**
  * Read a release's page on Discogs, and save what's on it that the app uses: how many people want it
- * and have it ({at, want, have}, under counts:) and its genres and styles ({at, genres, styles}, under
- * genre:). One request for both.
+ * and have it ({at, want, have}, under counts:), its genres and styles ({at, genres, styles}, under
+ * genre:) and its YouTube videos ({at, videos: [{id, title, duration}]}, under videos:). One request
+ * for all three.
  */
 async function readRelease(releaseId, { signal, priority = false } = {}) {
   let body;
@@ -661,9 +666,20 @@ async function readRelease(releaseId, { signal, priority = false } = {}) {
   const c = body.community || {};
   const counts = { at: Date.now(), want: c.want ?? 0, have: c.have ?? 0 };
   const genres = { at: Date.now(), genres: body.genres || [], styles: body.styles || [] };
+  const videos = { at: Date.now(), videos: videosOf(body.videos) };
   await idb.set(`counts:${releaseId}`, counts).catch(() => {});
   await idb.set(`genre:${releaseId}`, genres).catch(() => {});
-  return { counts, genres };
+  await idb.set(`videos:${releaseId}`, videos).catch(() => {});
+  return { counts, genres, videos };
+}
+
+/**
+ * A release's YouTube videos as its Discogs page lists them, usually one per track and named after
+ * it: [{id, title, duration}], saved for a month (previews, when Deezer has none).
+ */
+export async function releaseVideos(releaseId, opts = {}) {
+  const hit = fresh(await idb.get(`videos:${releaseId}`).catch(() => null), VIDEOS_KEEP_MS);
+  return (hit || (await readRelease(releaseId, opts)).videos).videos;
 }
 
 /**

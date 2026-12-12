@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalize, cleanTitle, titleKey, artistParts, similarity, buildIndex, matchListing,
   matchInventory, summarize, usernameGuesses, parseDiscogsShop, siteDomain, sortBy, listingSortValue, SORTS,
-  FORMATS, formatKind, inFormat, buildWantIndex, matchWant,
+  FORMATS, formatKind, inFormat, buildWantIndex, matchWant, searchTerms, searchText, searchMatches,
 } from "../js/match.js";
 import * as matchExports from "../js/match.js";
 
@@ -242,4 +242,26 @@ test("wantlist: the pressing you want, and other pressings of the same record", 
   assert.equal(matchWant({ releaseId: 6, artist: "Unknown Artist", title: "Untitled" }, idx), null); // every white label
   assert.equal(matchWant({ releaseId: 888, artist: "Unknown Artist", title: "Untitled" }, idx)?.exact, true); // unless it's that one
   assert.equal(matchWant({ releaseId: null, artist: "Nirvana", title: "Nevermind" }, idx)?.exact, false); // webshop, release not known yet
+});
+
+test("record search finds artist, title, label and catalogue number", () => {
+  const l = { artist: "Burial", title: "Untrue", label: "Hyperdub", catno: "HDBLP 002" };
+  const finds = (q, listing = l) => searchMatches(searchText(listing), searchTerms(q));
+  assert.deepEqual(searchTerms("The Burial – Untrue"), ["burial", "untrue"]);
+  assert.ok(finds("burial"));
+  assert.ok(finds("burial untrue"));
+  assert.ok(finds("Untrue BURIAL")); // any order, any case
+  assert.ok(finds("unt")); // the start of a word
+  assert.ok(!finds("rue")); // but not the middle of one
+  assert.ok(finds("hyperdub"));
+  assert.ok(finds("hdblp002")); // catalogue number without its space
+  assert.ok(finds("hdblp 002"));
+  assert.ok(finds("002"));
+  assert.ok(!finds("burial kindred")); // every word has to be there
+  assert.ok(!finds(""));
+  assert.ok(!finds("the"));
+  assert.ok(finds("smiths queen", { artist: "The Smiths", title: "The Queen Is Dead", label: "Rough Trade", catno: "ROUGH 96" }));
+  assert.ok(finds("beyonce", { artist: "Beyoncé", title: "Lemonade", label: "", catno: "none" }));
+  assert.ok(!finds("none", { artist: "X", title: "Y", label: "", catno: "none" })); // "none" isn't a catalogue number
+  assert.ok(finds("lp002", l)); // digits can be anywhere in the catalogue number
 });

@@ -41,7 +41,11 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    - Tap a record for a big card to show the staff (label, catalogue number, condition, price).
    - **Tap a cover to hear it.** A 30-second preview from Deezer plays inside Crate Finder: the
      song from your playlist, or a track from the record (for artist matches and bargains). Tap the
-     cover again to stop. Nothing to sign in to. Rare records may not be on Deezer.
+     cover again to stop. Nothing to sign in to.
+   - **Not on Deezer? It plays from YouTube.** Discogs keeps YouTube links on most records' pages,
+     usually one per track, so the app plays that very track (or another from the record) in a small
+     player above the tabs. On an iPhone, tap the video to start it. Tap the cover or × to stop. If the
+     record's page has no video, the message offers a YouTube search instead.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
      Spotify in Settings once, it opens the song in Spotify instead.
@@ -54,9 +58,31 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      record in a VG+ sleeve gets the VG+ allowance, and one with no cover gets none (a generic or
      ungraded sleeve goes by the record). The card says what the cheapest copy costs, and when the
      condition made it fair, or the sleeve made it pricey.
+   - **Played by your DJs**: records in the shop that DJs you follow played on their latest radio
+     shows, each with who played it and when ("♫ Macca · 5 Dec"), and a chip for each DJ. A different
+     mix of the track shows as "another version". The tracks come from the shows' tracklists on
+     [NTS](https://www.nts.live) and [Mixcloud](https://www.mixcloud.com): each DJ's latest 30 shows,
+     kept on your phone and checked for new shows every 6 hours. A tracklist names the track, not the
+     record, so a record counts when it's named after a track they played (singles and 12"s often are);
+     an EP with the track on it under another name won't show.
+     **Charlie Bones** comes from Do!! You!!!'s track ID log ([doyoutrackid.com](https://doyoutrackid.com)),
+     which lists every track the station plays: the app keeps what was played 9am–1pm London time on the
+     last 30 weekdays, the breakfast show (a guest host's tracks count too). Those name the album as well,
+     so an album of that name counts too ("Endtroducing....." for a DJ Shadow track). Past days are kept;
+     today's and yesterday's are read again, as the log can still grow.
+     You follow Macca and Shanti Celeste (NTS), Luke Una (Mixcloud) and Charlie Bones to start with;
+     change them in **Settings → DJs you follow**, by pasting a link to an NTS show or a Mixcloud page
+     (any doyoutrackid.com link adds Charlie Bones back), or typing a DJ's name.
+     **Paste a tracklist** for DJs who only post theirs on Facebook or Instagram, like Luke Una (his
+     Mixcloud and Worldwide FM shows have none, and apps can't read Facebook or Instagram posts): copy
+     the post, or a SoundCloud description, and paste it under their name in Settings. The app keeps the
+     lines that look like "Artist – Title" (any dash) or "Title by Artist", leaves out numbers, times,
+     bullets and emoji, and skips links, hashtags and chat. It says how many tracks it found before you
+     save. A pasted tracklist counts as a show on the day you pasted it; **Forget pasted** removes them.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
-   has, with the best bet first. It shows the last counts straight away, and only reads a shop's stock
-   again when it, your playlists or the format have changed. **Check all shops near you** (within 30 km) reads each shop's stock
+   has, with the best bet first, and how many your DJs played ("5 played by your DJs"). It shows the last
+   counts straight away, and only reads a shop's stock again when it, your playlists, your DJs' shows or
+   the format have changed. **Check all shops near you** (within 30 km) reads each shop's stock
    in turn; keep the screen open while it runs. Small shops take seconds; a 10,000-record shop about
    2 minutes the first time.
 
@@ -67,6 +93,13 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    nothing new, it says so. On a shop's page, the **New** chip and the green **New** tag show the copies
    that came in since your last visit (a second copy of a record counts too). New means new to the app:
    the first time it reads a shop, nothing is new.
+
+   **Search for records.** The box at the top of My shops finds a record in your shops: type an artist, title,
+   label or catalogue number ("burial untrue", "hdblp002"). It searches the stock saved on your phone, so it's
+   instant, asks Discogs nothing and works with no signal; shops never checked aren't searched (it says how many
+   near you, and **Check all shops** reads them). Matches are grouped by shop, nearest first, cheapest copy first:
+   tap a cover to hear it, a record for its card, or a shop's name to open it. It says how old each shop's
+   stock is, since a record may have sold since.
 
    **Online shops**, below the shops you can walk into, are Discogs sellers with the most records from
    your wantlist (taken from Discogs' *Shop my wants* page in December 2026), most first, with how many
@@ -171,7 +204,10 @@ as on Discogs.
 - **Previews** come from Deezer, because Spotify no longer gives new apps previews, and its
   in-browser player doesn't work on phones. (Apple's iTunes search sends iPhones to the Music app
   instead of answering.) Deezer's search runs in a sealed-off frame (`deezer.html`), with no way
-  into Crate Finder's storage, because Deezer answers browsers only with a script.
+  into Crate Finder's storage, because Deezer answers browsers only with a script. When Deezer has
+  none, the record's videos come from its Discogs release (one request, kept for a month), checked
+  with YouTube's oEmbed (dead and unembeddable links are skipped) and played in YouTube's
+  privacy-enhanced player (youtube-nocookie.com). No YouTube script runs in Crate Finder itself.
 - **Full songs** need Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
   first if the app says so (iPhones put Spotify to sleep in the background).
 - **Webshops don't grade second-hand records.** They can still be bargains, marked **Condition not
@@ -189,7 +225,9 @@ as on Discogs.
 
 Everything runs in your browser. Your Discogs token and Spotify sign-in are stored in this browser's
 local storage and sent only to Discogs and Spotify. When you tap a cover, the record's artist and
-title are sent to Deezer's search to find the preview. A shop's webshop is read straight from the
+title are sent to Deezer's search to find the preview; if Deezer has none, YouTube is asked whether the
+record's videos still play, and plays one in its privacy-enhanced player. Your DJs' shows are read from NTS, Mixcloud and
+Do!! You!!!'s track ID log, which see only which shows or days are asked for. A shop's webshop is read straight from the
 webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
 and shop locations come from OpenStreetMap.
@@ -208,7 +246,9 @@ js/price.js           "is this a good price?", bargains, must-buys and resale pr
 js/discogs.js         Discogs API and webshops: stock, users, rate limiting
 js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
-js/preview.js         30-second previews from Deezer
+js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
+js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
+js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
 js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs or a webshop
 data/known-shops.json shops already linked (so they show without an OpenStreetMap search), and online shops

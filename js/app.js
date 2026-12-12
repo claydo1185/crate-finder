@@ -3,15 +3,17 @@ import * as sp from "./spotify.js";
 import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
 import * as pv from "./preview.js";
+import * as djs from "./djs.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
-  FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant,
+  FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant, searchTerms, searchText, searchMatches,
 } from "./match.js";
 import {
   priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded, guideDiscount,
   couldFlip, moneyOrder, inGBP, flipFloor, FLIP_TARGET, FLIP_TARGETS, SELL_FEES, copyGrade, NO_COVER,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
+import { searchUrl as youtubeSearchUrl } from "./youtube.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -156,6 +158,33 @@ async function getIndex(onProgress = () => {}) {
   return indexCache;
 }
 
+// What the DJs you follow played on their latest shows (see djs.js), matched like your playlists: each
+// DJ is a "playlist". Read again after 6 hours; shows already read are kept on the phone.
+let djIndexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+let djIndexJob = null;
+
+/** Your DJs' tracks, ready to match: {key, index, names: DJ key -> name, tracks}, or null when there are none. */
+function getDjIndex() {
+  djIndexJob ||= (async () => {
+    try {
+      const list = djs.list();
+      const loaded = await Promise.all(list.map((dj) => djs.load(dj).catch(() => null))); // one DJ failing doesn't stop the rest
+      const key = list.map((dj, i) => `${djs.key(dj)}@${loaded[i]?.at || 0}#${loaded[i]?.shows?.length || 0}`).join(",");
+      if (djIndexCache.key !== key) {
+        const tracks = list.flatMap((dj, i) => djs.tracksOf(dj, loaded[i]));
+        djIndexCache = {
+          key, index: tracks.length ? buildIndex(tracks) : null,
+          names: new Map(list.map((dj) => [djs.key(dj), dj.name])), tracks: tracks.length,
+        };
+      }
+      return djIndexCache.index ? djIndexCache : null;
+    } finally {
+      djIndexJob = null;
+    }
+  })();
+  return djIndexJob;
+}
+
 // ---------------------------------------------------------------------------
 // Router
 
@@ -194,6 +223,7 @@ async function onRoute() {
   }
   if (route.name !== "map") closeSheet();
   if (route.name !== "shops") stopShopCheck();
+  if (route.name !== "shops" && route.name !== "results") stockIndex.clear();
   huntBadge(); // a hunt carries on while you use the rest of the app
   if (route.name === "map") showMap();
   if (route.name === "results") openResults(route.arg);
@@ -296,6 +326,18 @@ async function renderAccounts(el, setup) {
 
     ${setup ? html`<button class="primary big wide" data-act="done" type="button" ${ready() ? "" : html`disabled`}>Find a record shop</button>`
       : html`<section class="card-block">
+        <h2>DJs you follow</h2>
+        <p class="muted small">Records they played on their latest shows show on a shop's page, under <b>Played by your DJs</b>.
+          The tracks come from NTS, Mixcloud and Do!! You!!!'s track ID log, checked for new shows every 6 hours.
+          If a DJ only posts tracklists on Facebook or Instagram, copy the post and paste it under their name.</p>
+        <div id="dj-list"></div>
+        <form class="row" data-form="dj">
+          <input name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+            placeholder="NTS or Mixcloud link, or a DJ's name" aria-label="Link to an NTS show or Mixcloud page, or a DJ's name" required>
+          <button class="primary" type="submit">Add</button>
+        </form>
+      </section>
+      <section class="card-block">
         <h2>Saved data</h2>
         <p class="muted">Shop stock is saved for a week so the next visit is instant.</p>
         <button class="link" data-act="clear" type="button">Clear saved shop stock and playlists</button>
@@ -304,6 +346,7 @@ async function renderAccounts(el, setup) {
         runningDate ? ` This version was published ${new Date(runningDate).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>`}
   `);
 
+  if (!setup) drawDjs(el);
   if (spotifyOk && !list) {
     try {
       await sp.playlists();
@@ -331,6 +374,21 @@ function onAccountsClick(e) {
     rerender();
   }
   if (act === "pl-reload") { prefs.del("playlists"); rerender(); }
+  if (act === "dj-remove") {
+    const k = e.target.closest("[data-dj]")?.dataset.dj;
+    const dj = djs.list().find((d) => djs.key(d) === k);
+    if (!dj) return;
+    djs.save(djs.list().filter((d) => djs.key(d) !== k));
+    djs.forget(dj);
+    drawDjs(el);
+    toast(`${dj.name} removed.`);
+  }
+  if (act === "dj-unpaste") {
+    const dj = djs.list().find((d) => djs.key(d) === e.target.closest("[data-dj]")?.dataset.dj);
+    if (!dj) return;
+    djs.forgetPasted(dj).then(() => drawDjs(el));
+    toast(`Forgot the tracklists you pasted for ${dj.name}.`);
+  }
   if (act === "done") go("#/map");
   if (act === "clear") {
     stopHunt();
@@ -355,6 +413,14 @@ function onAccountsChange(e) {
 }
 
 async function onAccountsSubmit(e) {
+  if (e.target.dataset.form === "dj") {
+    addDj(e);
+    return;
+  }
+  if (e.target.dataset.form === "paste") {
+    savePaste(e);
+    return;
+  }
   if (e.target.dataset.form !== "token") return;
   e.preventDefault();
   const el = e.currentTarget;
@@ -376,9 +442,133 @@ async function onAccountsSubmit(e) {
   renderAccounts(el, el.id === "view-setup");
 }
 
+/** What Settings says about a DJ: tracks read from their shows (or why there are none), and tracks you pasted. */
+function djStatus(dj, data) {
+  const where = djs.SOURCE_NAMES[dj.source] || dj.source;
+  if (!data) return "Reading their shows…";
+  const shows = data.shows || [];
+  const read = shows.filter((s) => !s.pasted && s.tracks.length);
+  const pasted = shows.filter((s) => s.pasted);
+  const count = (list) => list.reduce((n, s) => n + s.tracks.length, 0);
+  const parts = [];
+  if (read.length) {
+    parts.push(`${plural(count(read), "track")} from ${plural(read.length, "show")} · latest ${shortDate(Math.max(...read.map((s) => s.date)))}${
+      data.error ? " · couldn't check for new shows" : ""}`);
+  } else if (dj.source !== "pasted") {
+    parts.push(data.error ? `Couldn't read it: ${data.error}`
+      : shows.some((s) => !s.pasted) ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
+  }
+  if (pasted.length) parts.push(`${plural(count(pasted), "track")} pasted, from ${plural(pasted.length, "tracklist")}`);
+  else if (dj.source === "pasted") parts.push("Paste a tracklist to start");
+  return parts.join(" · ");
+}
+
+/**
+ * Settings' list of DJs: what's saved straight away, then what's new once their shows are checked. The
+ * rows are drawn once and only their status changes after, so a tracklist you're pasting isn't lost.
+ */
+async function drawDjs(el) {
+  const box = $("#dj-list", el);
+  if (!box) return;
+  const list = djs.list();
+  const sig = JSON.stringify(list);
+  render(box, list.length ? list.map((dj) => {
+    const k = djs.key(dj);
+    const page = djs.pageOf(dj);
+    return html`<div class="dj" data-dj-row="${k}">
+      <div class="dj-top">
+        <b class="dj-name">${page ? html`<a href="${page}" target="_blank" rel="noopener">${dj.name}</a>` : dj.name}</b>
+        <button class="link" type="button" data-act="dj-remove" data-dj="${k}" aria-label="Remove ${dj.name}">Remove</button>
+      </div>
+      <p class="dj-meta">${dj.source === "pasted" ? "" : `${djs.SOURCE_NAMES[dj.source]} · `}<span data-dj-status>${djStatus(dj, null)}</span></p>
+      <details class="dj-paste">
+        <summary>Paste a tracklist</summary>
+        <button class="link" type="button" data-act="dj-unpaste" data-dj="${k}" hidden>Forget the pasted tracks</button>
+        <form data-form="paste" data-dj="${k}">
+          <textarea name="text" rows="6" class="wide" aria-label="Tracklist for ${dj.name}"
+            placeholder="Paste a Facebook or Instagram post, or a show's description. Lines like “Artist – Title” are kept."></textarea>
+          <p class="muted small" data-paste-note>Nothing pasted yet.</p>
+          <button class="primary" type="submit" disabled>Save tracks</button>
+        </form>
+      </details>
+    </div>`;
+  }) : html`<p class="muted small">None yet. Add one below.</p>`);
+  const update = (states) => {
+    if ($("#dj-list", el) !== box || JSON.stringify(djs.list()) !== sig) return; // redrawn or changed meanwhile
+    const rows = box.querySelectorAll("[data-dj-row]");
+    list.forEach((dj, i) => {
+      $("[data-dj-status]", rows[i]).textContent = djStatus(dj, states[i]);
+      $("[data-act=dj-unpaste]", rows[i]).hidden = !states[i]?.shows?.some((s) => s.pasted);
+    });
+  };
+  update(await Promise.all(list.map((dj) => djs.saved(dj))));
+  update(await Promise.all(list.map((dj) => djs.load(dj).catch((err) => ({ error: err.message })))));
+}
+
+/** While you paste: how many tracks the app found, before you save them. */
+function onPasteInput(e) {
+  const form = e.target.closest("[data-form=paste]");
+  if (!form) return;
+  const tracks = djs.parseTracklist(form.elements.text.value);
+  const shown = tracks.slice(0, 2).map((t) => `${t.artist} – ${t.title}`).join(", ");
+  $("[data-paste-note]", form).textContent = tracks.length ? `${plural(tracks.length, "track")} found: ${shown}${tracks.length > 2 ? ", …" : ""}`
+    : form.elements.text.value.trim() ? "No “Artist – Title” lines found." : "Nothing pasted yet.";
+  const button = $("button[type=submit]", form);
+  button.disabled = !tracks.length;
+  button.textContent = tracks.length ? `Save ${plural(tracks.length, "track")}` : "Save tracks";
+}
+
+async function savePaste(e) {
+  e.preventDefault();
+  const form = e.target;
+  const el = e.currentTarget;
+  const dj = djs.list().find((d) => djs.key(d) === form.dataset.dj);
+  const tracks = djs.parseTracklist(form.elements.text.value);
+  if (!dj || !tracks.length) return;
+  $("button[type=submit]", form).disabled = true;
+  try {
+    await djs.addPasted(dj, tracks);
+    toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
+  } catch (err) {
+    toast("Couldn't save them on this phone.");
+  }
+  drawDjs(el);
+}
+
+async function addDj(e) {
+  e.preventDefault();
+  const form = e.target;
+  const el = e.currentTarget;
+  const link = form.elements.link.value.trim();
+  if (!link) return;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    // A link the app can read, or a name: then you paste their tracklists.
+    const dj = djs.parseLink(link) ? await djs.lookUp(link) : djs.fromName(link);
+    const pasting = dj.source === "pasted";
+    if (djs.list().some((d) => djs.key(d) === djs.key(dj))) toast(`You already follow ${dj.name}.`);
+    else {
+      djs.save([...djs.list(), dj]);
+      form.reset();
+      toast(pasting ? `Added ${dj.name}. Paste a tracklist of theirs below.` : `Added ${dj.name}. Their shows are being read.`);
+    }
+    drawDjs(el);
+    if (pasting) {
+      const row = [...$("#dj-list", el).querySelectorAll("[data-dj-row]")].find((r) => r.dataset.djRow === djs.key(dj));
+      if (row) $("details", row).open = true;
+    }
+  } catch (err) {
+    toast(err.message || "Couldn't add that.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 for (const id of ["#view-setup", "#view-settings"]) {
   $(id).addEventListener("click", onAccountsClick);
   $(id).addEventListener("change", onAccountsChange);
+  $(id).addEventListener("input", onPasteInput);
   $(id).addEventListener("submit", onAccountsSubmit);
 }
 
@@ -758,6 +948,7 @@ async function openResults(key, { full = false } = {}) {
     progress: new Map(), filter: filter || "all", stage: "Reading your playlists…", error: "", listings: new Map(), prices: new Map(),
     sellers: new Map(), started: Date.now(), since: lookedAt(shop.key),
     wantIdx: null, wantAcc: { records: [], seen: new Set() }, wantLoading: false, wantError: "", // your Discogs wantlist
+    djIdx: null, djAcc: { records: [], artists: new Map(), seen: new Set() }, // what your DJs played
   };
   run = r;
   scheduleRender(r, true);
@@ -771,6 +962,7 @@ async function openResults(key, { full = false } = {}) {
     if (r.idx) matchInventory(batch, r.idx.index, r.acc);
     else r.pending.push(...batch);
     if (r.wantIdx) matchWants(r, batch);
+    if (r.djIdx) matchInventory(batch, r.djIdx.index, r.djAcc);
     scheduleRender(r);
   };
   // Start downloading stock straight away; read playlists at the same time.
@@ -781,6 +973,12 @@ async function openResults(key, { full = false } = {}) {
     onProgress: (p) => { r.progress.set(u, p); scheduleRender(r); },
   })));
   if (wantsOn()) loadWants(r);
+  getDjIndex().then((idx) => {
+    if (run !== r || !idx) return;
+    r.djIdx = idx;
+    matchInventory([...r.listings.values()], idx.index, r.djAcc); // the stock read so far; addBatch does the rest
+    scheduleRender(r);
+  }).catch(() => {}); // no DJs' tracks: the page works without them
   try {
     r.idx = await getIndex((done, total) => {
       r.stage = total ? `Reading your playlists… ${done} of ${total}` : "Reading your playlists…";
@@ -928,6 +1126,7 @@ function setPlaying(key, via) {
   nowPlaying = { key, via };
   if (route.name === "results" && run) renderResults(run, true);
   if (route.name === "bargains") drawBargains(true);
+  if (route.name === "shops") drawSearch();
 }
 
 function stopPlaying() {
@@ -956,7 +1155,27 @@ function spotifyLink(target) {
   };
 }
 
-/** Tap a cover: play (or stop) a preview of the record's song. */
+/** A search on YouTube for the row's song or record, for the toast when there's nothing to play here. */
+function youtubeLink(target) {
+  const artist = target.songArtists?.length ? target.songArtists : target.artist;
+  return { href: youtubeSearchUrl(artist, target.song || target.title), label: "Search YouTube" };
+}
+
+/** The record's own YouTube video, from its Discogs page (see pv.findVideo), or null. */
+async function videoFor(target) {
+  try {
+    const releaseId = target.releaseId || (target.listing ? await dg.releaseOf(target.listing) : null);
+    return await pv.findVideo({
+      releaseId, song: target.song || target.fallback?.name || "", title: target.title,
+      artist: target.songArtists?.length ? target.songArtists : target.artist,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    return null; // Discogs couldn't be asked: the toast offers a YouTube search instead
+  }
+}
+
+/** Tap a cover: play (or stop) a preview of the record's song: Deezer's, else the record's video on YouTube. */
 async function tapCover(key, target) {
   if (!target) return;
   if (nowPlaying.key === key) {
@@ -968,15 +1187,33 @@ async function tapCover(key, target) {
   setPlaying(key, "loading");
   try {
     let found = null;
-    if (target.song) found = await pv.findPreview({ song: target.song, artist: target.songArtists?.length ? target.songArtists : target.artist });
-    if (!found && target.title) found = await pv.findPreview({ title: target.title, artist: target.artist });
-    if (!found && target.fallback?.name) {
-      found = await pv.findPreview({ song: target.fallback.name, artist: target.fallback.artists?.length ? target.fallback.artists : target.artist });
+    let deezerError = null; // Deezer out of reach: YouTube may still be
+    try {
+      if (target.song) found = await pv.findPreview({ song: target.song, artist: target.songArtists?.length ? target.songArtists : target.artist });
+      if (!found && target.title) found = await pv.findPreview({ title: target.title, artist: target.artist });
+      if (!found && target.fallback?.name) {
+        found = await pv.findPreview({ song: target.fallback.name, artist: target.fallback.artists?.length ? target.fallback.artists : target.artist });
+      }
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      deezerError = err;
     }
     if (nowPlaying.key !== key) return; // you tapped something else meanwhile
     if (!found) {
-      setPlaying("", "");
-      toast("Deezer has no preview of this one.", 6000, spotifyLink(target));
+      const video = await videoFor(target);
+      if (nowPlaying.key !== key) return;
+      if (!video) {
+        setPlaying("", "");
+        toast(deezerError?.message || "No preview on Deezer, and no video on the record's Discogs page.", 6000, youtubeLink(target));
+        return;
+      }
+      setPlaying(key, "preview");
+      const artist = [].concat(target.songArtists?.length ? target.songArtists : target.artist).filter(Boolean)[0] || "";
+      const started = await pv.playVideo(video, { artist });
+      if (nowPlaying.key !== key) return;
+      const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
+      if (!started) toast(`Tap the video to play “${video.title}”${wanted}.`, 5000);
+      else if (wanted) toast(`Playing “${video.title}”${wanted}.`, 4000);
       return;
     }
     await pv.play(found.url);
@@ -1207,7 +1444,7 @@ function renderResults(r, force = false) {
   if (el.hidden) return; // shown again when you come back
   const t = stockTotals(r);
   const everything = r.idx ? summarize(r.acc) : { records: [], artists: [] };
-  const names = r.idx?.names || new Map();
+  const names = new Map([...(r.idx?.names || []), ...(r.djIdx?.names || [])]); // playlists and DJs, by id
 
   // Format filter first: everything below (chips, counts, lists) only sees records in that format.
   const format = currentFormat();
@@ -1216,32 +1453,37 @@ function renderResults(r, force = false) {
     records: everything.records.filter((m) => fits(m.listing)),
     artists: everything.artists.map((g) => ({ ...g, listings: g.listings.filter(fits) })).filter((g) => g.listings.length),
   };
+  // Records your DJs played: only records, since the artists a DJ plays would be half the shop.
+  const djAll = r.djIdx ? summarize({ records: r.djAcc.records, artists: new Map() }).records : [];
+  const djHere = djAll.filter((m) => fits(m.listing));
   // Your Discogs wantlist, when it's included: the pressing you want, or another pressing of it.
   const withWants = wantsOn();
   const wantsAll = withWants ? r.wantAcc.records : [];
   const wantsHere = wantsAll.filter((m) => fits(m.listing));
   // The menu offers the formats this shop's matches come in.
   const formatOptions = formatChoices(formatsPresent([...everything.records.map((m) => m.listing),
-    ...everything.artists.flatMap((g) => g.listings), ...wantsAll.map((m) => m.listing)]), format);
+    ...everything.artists.flatMap((g) => g.listings), ...wantsAll.map((m) => m.listing), ...djAll.map((m) => m.listing)]), format);
   const formatLabel = FORMATS.find(([k]) => k === format)[1];
 
   // Playlist chips. The number is how many records from that playlist the shop has: the same count
   // "On your playlists" shows when you tap it (copies counted once). Playlists with only artist
   // matches get a chip without a number, at the end.
   const counts = new Map();
-  for (const group of groupCopies(res.records, (m) => m.listing)) {
-    for (const p of new Set(group.flatMap((m) => [...m.record.playlists]))) counts.set(p, (counts.get(p) || 0) + 1);
+  for (const list of [res.records, djHere]) { // a chip for each DJ too: their ids are their "playlists"
+    for (const group of groupCopies(list, (m) => m.listing)) {
+      for (const p of new Set(group.flatMap((m) => [...m.record.playlists]))) counts.set(p, (counts.get(p) || 0) + 1);
+    }
   }
   const chipIds = new Set(counts.keys());
   for (const g of res.artists) for (const p of g.artist.playlists) chipIds.add(p);
   const chips = [...chipIds].filter((id) => names.has(id)).map((id) => [id, counts.get(id) || 0])
     .sort((a, b) => b[1] - a[1] || names.get(a[0]).localeCompare(names.get(b[0])));
   const wantCount = groupCopies(wantsHere, (m) => m.listing).length;
-  // "All": every record from your playlists and wantlist, a record on both counted once.
-  const allRecords = groupCopies([...res.records, ...wantsHere], (m) => m.listing).length;
+  // "All": every record from your playlists, wantlist and DJs, a record on more than one counted once.
+  const allRecords = groupCopies([...res.records, ...wantsHere, ...djHere], (m) => m.listing).length;
   // "New": the copies of those the app first saw since you last looked at the shop.
   const fresh = (m) => isNew(r, m.listing);
-  const newCount = groupCopies([...res.records, ...wantsHere].filter(fresh), (m) => m.listing).length;
+  const newCount = groupCopies([...res.records, ...wantsHere, ...djHere].filter(fresh), (m) => m.listing).length;
   const settled = t.done && r.idx && !r.wantLoading; // My shops' "new" link waits for the counts
   if (r.filter === "new" ? settled && !newCount
     : r.filter === "wants" ? !wantCount : r.filter !== "all" && !chipIds.has(r.filter)) r.filter = "all"; // its matches are all in other formats
@@ -1253,6 +1495,7 @@ function renderResults(r, force = false) {
     ? res.artists.map((g) => ({ ...g, listings: g.listings.filter((l) => isNew(r, l)) })).filter((g) => g.listings.length)
     : res.artists.filter((g) => inFilter(g.artist.playlists, r.filter));
   const wants = onNew ? wantsHere.filter(fresh) : r.filter === "all" || r.filter === "wants" ? wantsHere : [];
+  const djRecords = onNew ? djHere.filter(fresh) : djHere.filter((m) => inFilter(m.record.playlists, r.filter));
   const artistListings = artists.reduce((n, g) => n + g.listings.length, 0);
 
   const pct = t.visible ? Math.min(100, Math.round((t.loaded / t.visible) * 100)) : 0;
@@ -1307,9 +1550,34 @@ function renderResults(r, force = false) {
     const song = songFor(m);
     r.playTargets.set(`${copies[0].seller}:${copies[0].id}`, {
       ...(song ? { id: song.id, name: song.name, song: song.name, songArtists: song.artists || [] } : {}),
-      title: copies[0].title, artist: copies[0].artist, fallback: null,
+      title: copies[0].title, artist: copies[0].artist, fallback: null, listing: copies[0],
     });
     return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${lead}“${m.matched || m.record.title}”${pl ? html` <i>· ${pl}</i>` : ""}</span>`, copies, dealTag(r, copies[0]),
+      null, copies.some((l) => isNew(r, l)));
+  });
+
+  // Played by your DJs: sorted like your playlists' records, "recently added" meaning when it was played.
+  const djGroups = groupCopies(djRecords, (m) => m.listing).map((group) => ({ m: group[0], copies: remember(group.map((x) => x.listing)) }));
+  const sortedDj = [
+    ...sortBy(djGroups.filter((g) => g.m.sure), recordValue, { desc }),
+    ...sortBy(djGroups.filter((g) => !g.m.sure), recordValue, { desc }),
+  ];
+  const djCards = sortedDj.map(({ m, copies }) => {
+    const who = [...m.record.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
+    const when = m.record.addedAt ? ` · ${shortDate(m.record.addedAt)}` : "";
+    // The track they played: a record matched by its album's name has the track in its list of names.
+    const tracks = m.record.tracks || [];
+    const played = tracks.find((n) => normalize(cleanTitle(n)) === normalize(cleanTitle(m.matched || ""))) || tracks[0];
+    const song = m.sure && played ? played : m.matched || m.record.title;
+    const key = `${copies[0].seller}:${copies[0].id}`;
+    if (!r.playTargets.has(key)) { // on your playlists too: that row's song (on Spotify) wins
+      r.playTargets.set(key, { song, songArtists: m.record.artists, title: copies[0].title, artist: copies[0].artist, fallback: null, listing: copies[0] });
+    }
+    // Who and when, first and short: on a phone the end of the line is cut off. The heading says they played it, and
+    // the row shows the title.
+    const track = normalize(cleanTitle(song)) !== normalize(cleanTitle(copies[0].title)) ? html` · “${song}”` : "";
+    const why = m.sure ? html`♫ ${who}${when}${track}` : html`${who}${when} · another version: “${song}”`;
+    return listingRow(copies[0], html`<span class="why ${m.sure ? "" : "maybe"}">${why}</span>`, copies, dealTag(r, copies[0]),
       null, copies.some((l) => isNew(r, l)));
   });
 
@@ -1318,7 +1586,7 @@ function renderResults(r, force = false) {
     : by === "artist" ? normalize(g.artist.name) : listingSortValue(rows[0][0], by));
   const artistGroups = sortBy(groupRows, groupValue, { desc }).map(({ g, rows }) => {
     r.releases.set(g.key, rows);
-    for (const [l] of rows) r.playTargets.set(`${l.seller}:${l.id}`, { title: l.title, artist: l.artist, fallback: g.artist.lastTrack });
+    for (const [l] of rows) r.playTargets.set(`${l.seller}:${l.id}`, { title: l.title, artist: l.artist, fallback: g.artist.lastTrack, listing: l });
     const pl = [...g.artist.playlists].map((id) => names.get(id)).filter(Boolean).join(", ");
     const added = by === "recent" && g.artist.addedAt ? ` · last added ${shortDate(g.artist.addedAt)}` : "";
     const shown = rows.slice(0, 4);
@@ -1340,7 +1608,7 @@ function renderResults(r, force = false) {
   const wantCards = sortedWants.map(({ m, copies }) => {
     const l = copies[0];
     const key = `${l.seller}:${l.id}`;
-    if (!r.playTargets.has(key)) r.playTargets.set(key, { title: l.title, artist: l.artist, fallback: null });
+    if (!r.playTargets.has(key)) r.playTargets.set(key, { title: l.title, artist: l.artist, fallback: null, listing: l });
     const added = by === "recent" && m.want.added ? shortDate(m.want.added) : "";
     const pressing = [m.want.year, m.want.format].filter(Boolean).join(" ");
     const why = m.exact ? `♥ On your wantlist${added ? ` since ${added}` : ""}`
@@ -1349,8 +1617,8 @@ function renderResults(r, force = false) {
       copies.some((c) => isNew(r, c)));
   });
 
-  const nothingYet = !records.length && !artists.length && !wants.length;
-  const anyMatches = everything.records.length > 0 || everything.artists.length > 0 || wantsAll.length > 0;
+  const nothingYet = !records.length && !artists.length && !wants.length && !djRecords.length;
+  const anyMatches = everything.records.length > 0 || everything.artists.length > 0 || wantsAll.length > 0 || djAll.length > 0;
   const hiddenByFormat = nothingYet && anyMatches; // there are matches, just not in this format
   const head = html`
     <header class="results-head">
@@ -1373,6 +1641,11 @@ function renderResults(r, force = false) {
       ${recordCards}
     </section>` : ""}
 
+    ${djRecords.length ? html`<section class="results">
+      <h2>Played by your DJs <span class="count">${sortedDj.length}</span></h2>
+      ${djCards}
+    </section>` : ""}
+
     ${artists.length ? html`<section class="results">
       <h2>Artists you play <span class="count">${plural(artistListings, "record")}</span></h2>
       ${artistGroups}
@@ -1390,6 +1663,7 @@ function renderResults(r, force = false) {
   if (!$("#res-body", el) || r.drawnFor !== el.dataset.run) {
     render(el, html`<div id="res-head"></div><div id="res-status"></div>
       <div class="chips" role="tablist" hidden></div>
+      <div class="filters">
       <div class="sortbar" data-row="wants">
         <label for="wants" class="muted small">Wantlist</label>
         <select id="wants" data-wants><option value="on">Include</option><option value="off">Leave out</option></select>
@@ -1403,6 +1677,7 @@ function renderResults(r, force = false) {
         <label for="sort-by" class="muted small">Sort by</label>
         <select id="sort-by" data-sort>${Object.entries(SORTS).map(([k, o]) => html`<option value="${k}">${o.label}</option>`)}</select>
         <button type="button" class="chip" data-act="reverse"></button>
+      </div>
       </div>
       <div id="res-body"></div>`);
     el.dataset.run = r.drawnFor = String(r.started);
@@ -1419,7 +1694,8 @@ function renderResults(r, force = false) {
   const wantChip = wantCount ? [["wants", "♥ Wantlist", wantCount]] : [];
   const newChip = newCount || onNew ? [["new", "New", newCount]] : [];
   const chipItems = chips.length + wantChip.length + newChip.length > 1
-    ? [["all", wantChip.length ? "All" : "All playlists", allRecords], ...newChip, ...wantChip, ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
+    ? [["all", wantChip.length || chips.some(([id]) => r.djIdx?.names.has(id)) ? "All" : "All playlists", allRecords],
+      ...newChip, ...wantChip, ...chipOrder(r, chips).map(([id, n]) => [id, names.get(id), n])] : [];
   const chipRow = $(".chips", el);
   chipRow.hidden = !chipItems.length;
   patchChildren(chipRow, chipItems, ([id]) => id, ([id]) => makeChip(id),
@@ -1680,6 +1956,7 @@ const shopCounts = new Map(Object.entries(prefs.get("shopCounts", {}) || {}));
 let shopCheckSummary = ""; // what the last "Check all shops" found, until you leave My shops
 let shopsUpdating = false; // My shops is checking whether any counts changed
 let shopIdx = null; // your playlists, for counting
+let shopDjIdx = null; // what your DJs played, for counting
 let shopIdxError = "";
 let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
 let shopsDrawn = { head: "", list: "" };
@@ -1739,7 +2016,7 @@ async function countShop(shop) {
   const users = shops.linksFor(shop).map((u) => u.toLowerCase());
   const format = currentFormat();
   const old = shopCounts.get(shop.key);
-  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${format}|${ats.join(",")}`);
+  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${shopDjIdx?.key || ""}|${format}|${ats.join(",")}`);
   if (!shopIdx) return false; // can't count without your playlists: keep showing the last counts
   const known = users.map((u) => dg.savedAt(u));
   if (known.every(Boolean) && old?.sig === sigOf(known) && old.records != null) return false; // nothing changed
@@ -1754,12 +2031,15 @@ async function countShop(shop) {
   const sig = sigOf(invs.map((inv) => (inv?.listings ? inv.at : 0)));
   if (old?.sig === sig && old.records != null) return false;
   const fits = (l) => inFormat(l.format, format);
-  const { records, artists } = summarize(matchInventory(have.flatMap((inv) => inv.listings), shopIdx.index));
+  const stock = have.flatMap((inv) => inv.listings);
+  const { records, artists } = summarize(matchInventory(stock, shopIdx.index));
   const groups = groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing);
+  const djRecords = shopDjIdx ? matchInventory(stock, shopDjIdx.index).records.filter((m) => fits(m.listing)) : [];
   shopCounts.set(shop.key, {
     sig, at: Math.min(...have.map((inv) => inv.at)),
     records: groups.length,
     artists: artists.reduce((n, g) => n + g.listings.filter(fits).length, 0),
+    djs: groupCopies(djRecords, (m) => m.listing).length, // records your DJs played
     // When the app first saw each record's newest copy, for those it saw after its first read of the
     // shop: compared with when you last looked (newRecords), it says what's new.
     seen: groups.map((g) => Math.max(...g.map((m) => m.listing.seen || 0))).filter(Boolean),
@@ -1775,12 +2055,19 @@ async function renderShops() {
   render($("#view-shops"), html`
     <header class="page-head"><h1>My shops</h1>
       <p class="muted">Which shop has the most records from your playlists?</p></header>
+    <section class="record-search" aria-label="Search for records">
+      <input type="search" id="record-search" value="${search.q}" placeholder="Find a record: artist, title, cat. no."
+        aria-label="Search your shops for a record" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="search-results" aria-live="polite"></div>
+    </section>
     <div id="shops-head"></div>
     <p id="shops-status" class="status muted small"></p>
     <ul id="shops-list" class="shop-list"></ul>
     <p class="muted small">Missing a shop? Find it on the map and tap it, or zoom out to search a new area.</p>`);
   shopsUpdating = true;
   drawMyShops(); // the counts from last time, straight away
+  if (search.q) runSearch(); // what you were looking for before you opened a shop
+  const djJob = getDjIndex().catch(() => null); // at the same time as your playlists
   try {
     shopIdx = await getIndex();
     shopIdxError = "";
@@ -1788,6 +2075,7 @@ async function renderShops() {
     shopIdx = null;
     shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
   }
+  shopDjIdx = await djJob;
   // Then whatever changed since (new stock, playlists or format), nearest first.
   const list = linkedShops().sort((a, b) => shops.onMap(b) - shops.onMap(a)
     || (here && shops.onMap(a) ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
@@ -1854,6 +2142,7 @@ function drawMyShops(force = false) {
       shops.onMap(s) ? here && shops.formatDistance(dist(s)) : `Online${s.address ? ` · ${s.address}` : ""}`,
       s.wants ? `${num(s.wants)} of your wants` : "",
       n?.artists ? `${num(n.artists)} by your artists` : "",
+      n?.djs ? `${num(n.djs)} played by your DJs` : "",
       failed || (n ? `checked ${ago(n.at)}` : "not checked yet"),
     ].filter(Boolean).join(" · ");
     return html`<li class="${s.key === best ? "best" : ""}">
@@ -1919,6 +2208,7 @@ async function checkAllShops() {
       shopCheckFailed.set(shop.key, err.status === 403 ? "Discogs won't show its stock" : "couldn't check it");
     }
     await countShop(shop);
+    if (search.q) queueSearch();
   }
   if (shopCheck === c) {
     shopCheck = null;
@@ -1937,6 +2227,27 @@ function stopShopCheck() {
 }
 
 $("#view-shops").addEventListener("click", (e) => {
+  const cover = e.target.closest("#search-results [data-play]");
+  if (cover) {
+    const hit = search.byKey.get(cover.dataset.play);
+    tapCover(cover.dataset.play, hit && { title: hit.l.title, artist: hit.l.artist, listing: hit.l });
+    return;
+  }
+  const record = e.target.closest("#search-results [data-listing]");
+  if (record) {
+    const hit = search.byKey.get(record.dataset.listing);
+    if (hit) {
+      showListing(hit.l, { users: shops.linksFor(hit.shop), shopName: hit.shop.name, target: { title: hit.l.title, artist: hit.l.artist } },
+        hit.copies);
+    }
+    return;
+  }
+  const more = e.target.closest("[data-search-more]");
+  if (more) {
+    search.open.add(more.dataset.searchMore);
+    drawSearch();
+    return;
+  }
   const sort = e.target.closest("[data-shop-sort]");
   if (sort) {
     prefs.set("shopSort", sort.dataset.shopSort);
@@ -1958,6 +2269,141 @@ $("#view-shops").addEventListener("click", (e) => {
     drawMyShops();
   }
 });
+
+$("#view-shops").addEventListener("input", (e) => {
+  if (e.target.id !== "record-search") return;
+  search.q = e.target.value;
+  search.open.clear();
+  queueSearch();
+});
+$("#view-shops").addEventListener("focusin", (e) => {
+  if (e.target.id === "record-search") loadStockIndex(); // read the saved stock while you type
+});
+$("#view-shops").addEventListener("keydown", (e) => {
+  if (e.target.id === "record-search" && e.key === "Enter") e.target.blur(); // put the keyboard away to see the results
+});
+
+// ---------------------------------------------------------------------------
+// Search for records: which of your shops has a record. It searches the stock saved on this phone
+// (from Check all shops, a bargain hunt or opening the shop), so it asks Discogs nothing: it's instant,
+// costs none of Discogs' allowance and works with no signal. Shops never checked aren't searched.
+
+const SEARCH_SHOWN = 5; // records shown per shop until you tap "Show all"
+const search = {
+  q: "", // what you typed: kept while the app is open, so it's still there when you come back from a shop
+  open: new Set(), // shops whose every match is shown
+  timer: 0,
+  hits: [], // [{shop, at, groups: [[cheapest copy, ...others]]}], the shops with matches
+  searched: 0, unchecked: 0, // how many shops were searched, and how many near you have no saved stock
+  byKey: new Map(), // "seller:id" -> {l, shop, copies}, for the rows shown
+};
+const stockIndex = new Map(); // shop key -> {sig, at, items: [{l, text}]}: saved stock, ready to search
+let stockLoading = null;
+
+/** Read every linked shop's saved stock that changed since it was last read for searching. */
+function loadStockIndex() {
+  stockLoading ||= (async () => {
+    try {
+      const linked = linkedShops();
+      const keep = new Set(linked.map((s) => s.key));
+      for (const k of stockIndex.keys()) if (!keep.has(k)) stockIndex.delete(k);
+      await Promise.all(linked.map(async (shop) => {
+        const users = shops.linksFor(shop).map((u) => u.toLowerCase());
+        const sig = users.map((u) => dg.savedAt(u)).join(",");
+        if (stockIndex.get(shop.key)?.sig === sig) return;
+        const invs = (await Promise.all(users.map((u) => idb.get(`inv:${u}`).catch(() => null)))).filter((inv) => inv?.listings);
+        stockIndex.set(shop.key, invs.length ? {
+          sig, at: Math.min(...invs.map((inv) => inv.at)),
+          items: invs.flatMap((inv) => inv.listings).map((l) => ({ l, text: searchText(l) })),
+        } : { sig, at: 0, items: null });
+      }));
+    } finally {
+      stockLoading = null;
+    }
+  })();
+  return stockLoading;
+}
+
+function queueSearch() {
+  clearTimeout(search.timer);
+  search.timer = setTimeout(runSearch, 150);
+}
+
+async function runSearch() {
+  const q = search.q;
+  const terms = searchTerms(q);
+  if (!terms.length) {
+    search.hits = [];
+    drawSearch();
+    return;
+  }
+  if (!stockIndex.size) drawSearch(true); // the first search reads the saved stock: say so
+  await loadStockIndex();
+  if (q !== search.q || route.name !== "shops") return; // you've typed more since
+  const linked = linkedShops();
+  const dist = (s) => (here && shops.onMap(s) ? shops.distanceM(here, s) : Infinity);
+  search.searched = 0;
+  // Shops in other cities you've linked aren't worth a mention; ones near you are.
+  search.unchecked = nearShops().filter((s) => !stockIndex.get(s.key)?.items).length;
+  const hits = [];
+  for (const shop of linked) {
+    const part = stockIndex.get(shop.key);
+    if (!part?.items) continue;
+    search.searched += 1;
+    const found = part.items.filter((it) => searchMatches(it.text, terms)).map((it) => it.l);
+    if (!found.length) continue;
+    const byPrice = (a, b) => (a.price?.value ?? Infinity) - (b.price?.value ?? Infinity);
+    const groups = groupCopies(found).map((g) => g.sort(byPrice))
+      .sort((a, b) => a[0].artist.localeCompare(b[0].artist) || a[0].title.localeCompare(b[0].title) || byPrice(a[0], b[0]));
+    hits.push({ shop, at: part.at, groups });
+  }
+  // Shops you can walk into, nearest first (or with the most matches when that isn't known), then online shops.
+  hits.sort((a, b) => shops.onMap(b.shop) - shops.onMap(a.shop) || dist(a.shop) - dist(b.shop)
+    || b.groups.length - a.groups.length || a.shop.name.localeCompare(b.shop.name));
+  search.hits = hits;
+  drawSearch();
+}
+
+function drawSearch(reading = false) {
+  const box = $("#search-results");
+  if (!box) return;
+  search.byKey = new Map();
+  if (!searchTerms(search.q).length) {
+    render(box, "");
+    return;
+  }
+  if (reading) {
+    render(box, html`<p class="muted small"><span class="spinner"></span> Reading your shops' saved stock…</p>`);
+    return;
+  }
+  const { hits, searched, unchecked } = search;
+  const records = hits.reduce((n, h) => n + h.groups.length, 0);
+  const left = unchecked ? html` <span class="muted">${plural(unchecked, "shop")}${here ? " near you" : ""} not checked yet, so not searched:
+    <b>Check all shops</b> below reads them.</span>` : "";
+  if (!searched) {
+    render(box, html`<p class="muted small">None of your shops has been checked yet, so there's no stock to search.
+      Open a shop, or tap <b>Check all shops</b> below.</p>`);
+    return;
+  }
+  const summary = hits.length
+    ? html`<p class="small search-sum"><b>${plural(records, "record")}</b> in ${hits.length === 1 ? "1 shop" : `${hits.length} shops`},
+      of ${plural(searched, "shop")} searched.${left}</p>`
+    : html`<p class="small search-sum">None of the ${plural(searched, "shop")} searched has “${search.q.trim()}”.${left}</p>`;
+  const shopBlock = ({ shop, at, groups }) => {
+    const open = search.open.has(shop.key) || groups.length <= SEARCH_SHOWN + 1;
+    const shown = open ? groups : groups.slice(0, SEARCH_SHOWN);
+    const where = shops.onMap(shop) ? here && shops.formatDistance(shops.distanceM(here, shop)) : "Online";
+    const line = [where, plural(groups.length, "record"), `stock from ${ago(at)}`].filter(Boolean).join(" · ");
+    for (const copies of shown) search.byKey.set(`${copies[0].seller}:${copies[0].id}`, { l: copies[0], shop, copies });
+    return html`<div class="search-shop">
+      <a class="search-shop-head" href="#/results/${encodeURIComponent(shop.key)}"><b>${shop.name}</b>
+        <span class="muted small">${line}</span><span class="go">›</span></a>
+      ${shown.map((copies) => listingRow(copies[0], "", copies, "", shortCondition(copies[0])))}
+      ${open ? "" : html`<button type="button" class="link more" data-search-more="${shop.key}">Show all ${num(groups.length)} in ${shop.name}</button>`}
+    </div>`;
+  };
+  render(box, html`${summary}${hits.map(shopBlock)}`);
+}
 
 // ---------------------------------------------------------------------------
 // Bargains: records in shops near you that are cheaper than every other copy for sale on Discogs, in
@@ -2469,6 +2915,7 @@ function drawBargains(force = false) {
   const head = html`
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
+    <div class="filters">
     ${bz.shops.length ? html`<div class="sortbar">
       <label for="bz-sort" class="muted small">Sort by</label>
       <select id="bz-sort" data-bz-sort class="${bargainSort() !== "best" ? "on" : ""}">
@@ -2494,7 +2941,8 @@ function drawBargains(force = false) {
         ${[...genres, ...(genre && !genres.has(genre) ? [[genre, 0]] : [])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .map(([name, n]) => html`<option value="${name}" ${name === genre ? html`selected` : ""}>${name} (${n})</option>`)}
       </select>
-    </div>` : ""}`;
+    </div>` : ""}
+    </div>`;
   const headSig = fmt(head);
   // Not while you're picking from one of its menus (the counts change as a hunt finds bargains).
   const picking = !force && document.activeElement?.closest?.("#bz-head select");
@@ -2537,7 +2985,7 @@ function drawBargains(force = false) {
     <p>${[status, ...failed].join(" ")}</p>`);
 
   bz.byKey = new Map([...below, ...cheapest].map((item) => [`${item.l.seller}:${item.l.id}`, item]));
-  bz.playTargets = new Map([...bz.byKey].map(([k, { l }]) => [k, { title: l.title, artist: l.artist }]));
+  bz.playTargets = new Map([...bz.byKey].map(([k, { l }]) => [k, { title: l.title, artist: l.artist, listing: l }]));
   const showShop = bz.shops.length > 1;
   // Found during this hunt in the last couple of seconds: it glows (redraws keep it until it's done).
   const isNew = (item) => !!h && Date.now() - (bz.shown.get(`${item.l.seller}:${item.l.id}`) ?? Date.now()) < FRESH_MS;

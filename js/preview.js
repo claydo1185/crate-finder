@@ -1,8 +1,11 @@
 // 30-second previews from Deezer, played inside Crate Finder. (Spotify no longer gives new apps
 // previews, and its in-browser player doesn't work on phones. Apple's search sends iPhones to the
-// Music app instead of answering.) Deezer's search needs no sign-in.
+// Music app instead of answering.) Deezer's search needs no sign-in. When Deezer has none, the
+// record's own YouTube videos from its Discogs page play in a small player above the tabs.
 import { idb } from "./store.js";
 import { pickPreview, normalize, cleanDiscogsArtist } from "./match.js";
+import { releaseVideos } from "./discogs.js";
+import { rankVideos, embedUrl, watchUrl } from "./youtube.js";
 
 const KEEP_MS = 7 * 864e5; // what Deezer has for a song hardly changes: remember it for a week
 const WAIT_MS = 15e3;
@@ -160,6 +163,7 @@ export function listen({ onStop, onProgress }) {
 
 /** Call straight from the tap, before waiting for anything. Stops any preview that's playing. */
 export function unlock() {
+  closeVideo();
   const a = element();
   current = "";
   a.src = silence();
@@ -178,4 +182,145 @@ export function play(url) {
 export function stop() {
   current = "";
   audio?.pause();
+  closeVideo();
 }
+
+// ---------------- YouTube, when Deezer has none ----------------
+
+const YT_ORIGIN = "https://www.youtube-nocookie.com";
+const EMBED_KEEP_MS = 7 * 864e5;
+
+/**
+ * Whether YouTube will play a video inside another site: false when it's gone, private or its owner
+ * turned embedding off (Discogs' links often outlive their videos). Saved for a week. If YouTube
+ * can't be asked, it's tried anyway.
+ */
+async function embeddable(id, signal) {
+  const key = `yt:ok:${id}`;
+  const hit = await idb.get(key).catch(() => null);
+  if (hit && Date.now() - hit.at < EMBED_KEEP_MS) return hit.ok;
+  const ask = new AbortController();
+  const timer = setTimeout(() => ask.abort(), 6000);
+  const stopAsking = () => ask.abort();
+  signal?.addEventListener("abort", stopAsking, { once: true });
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl(id))}`,
+      { signal: ask.signal, credentials: "omit" });
+    const ok = res.ok;
+    if (res.ok || [400, 401, 403, 404].includes(res.status)) await idb.set(key, { at: Date.now(), ok }).catch(() => {});
+    return ok || ![400, 401, 403, 404].includes(res.status);
+  } catch {
+    signal?.throwIfAborted();
+    return true;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stopAsking);
+  }
+}
+
+/**
+ * A YouTube video of the song (song) or the record (title), from the record's Discogs page
+ * (releaseId): {id, title, duration, exact} (exact: it's the song itself), or null when the
+ * release lists none that YouTube will play here. One Discogs request the first time, then saved.
+ */
+export async function findVideo({ releaseId, song = "", title = "", artist = "" }, { signal } = {}) {
+  if (!releaseId) return null;
+  const names = [].concat(artist).map(cleanDiscogsArtist).filter(Boolean);
+  const videos = await releaseVideos(releaseId, { signal, priority: true });
+  for (const v of rankVideos(videos, { song, title, artist: names }).slice(0, 4)) {
+    signal?.throwIfAborted();
+    if (await embeddable(v.id, signal)) return v;
+  }
+  return null;
+}
+
+let dock = null; // {el, frame, started, onMessage}
+
+/** Close the YouTube player, if it's open. byYou: closed from the player itself, so the app is told. */
+function closeVideo(byYou = false) {
+  if (!dock) return;
+  removeEventListener("message", dock.onMessage);
+  dock.el.remove();
+  dock = null;
+  document.body.classList.remove("yt-open");
+  if (byYou) listeners.stop(false);
+}
+
+/**
+ * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
+ * on it. Resolves true once it's playing, or false after a few seconds if it hasn't started: iPhones
+ * only let a tap on the video itself start it, since the tap on the cover was spent searching.
+ */
+export function playVideo(video, what = {}) {
+  closeVideo();
+  stop();
+  const el = document.createElement("div");
+  el.className = "yt-dock";
+  el.setAttribute("role", "region");
+  el.setAttribute("aria-label", "YouTube player");
+  const bar = document.createElement("div");
+  bar.className = "yt-bar";
+  const src = document.createElement("span");
+  src.className = "yt-src";
+  src.textContent = "YouTube";
+  const label = document.createElement("span");
+  label.className = "yt-what";
+  const b = document.createElement("b");
+  b.textContent = video.title || what.name || "";
+  const by = document.createElement("span");
+  by.textContent = what.artist || "";
+  label.append(b, by);
+  const open = document.createElement("a");
+  open.className = "yt-ext";
+  open.href = watchUrl(video.id);
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = "↗";
+  open.setAttribute("aria-label", "Open on YouTube");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "yt-close";
+  close.textContent = "×";
+  close.setAttribute("aria-label", "Close the video");
+  close.addEventListener("click", () => closeVideo(true));
+  bar.append(src, label, open, close);
+  const box = document.createElement("div");
+  box.className = "yt-frame";
+  const frame = document.createElement("iframe");
+  frame.title = `${video.title || what.name || "Video"} on YouTube`;
+  frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+  frame.allowFullscreen = true;
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  frame.src = embedUrl(video.id, location.origin);
+  box.append(frame);
+  el.append(bar, box);
+
+  let resolveStart;
+  const started = new Promise((r) => { resolveStart = r; });
+  const me = {
+    el, frame,
+    onMessage(e) {
+      if (dock !== me || e.origin !== YT_ORIGIN || e.source !== frame.contentWindow) return;
+      let msg;
+      try { msg = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+      const info = msg?.info;
+      const state = msg?.event === "onStateChange" ? info : info?.playerState;
+      if (state === 1 || state === 3) resolveStart(true); // playing, or loading to play
+      if (state === 0) { closeVideo(true); return; } // it ended
+      if (info && info.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration));
+    },
+  };
+  dock = me;
+  addEventListener("message", me.onMessage);
+  // Ask the player to say what it's doing (its state, and how far it's got), as YouTube's own script does.
+  frame.addEventListener("load", () => {
+    frame.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YT_ORIGIN);
+  });
+  document.body.append(el);
+  document.body.classList.add("yt-open");
+  setTimeout(() => resolveStart(false), 3500);
+  return started;
+}
+
+/** Whether the YouTube player is open. */
+export const videoOpen = () => Boolean(dock);
