@@ -88,6 +88,30 @@ export function djName(showName) {
   return m ? m[1].trim() : name;
 }
 
+/** A name for comparing: "Shanti Celeste", "shanti celeste" and "ShantiCeleste" are the same. */
+const loose = (text) => (text || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * The show in NTS's search results that's the DJ's own: named after them ("Shanti Celeste", or
+ * "The One Glove Breakfast Show w/ Macca"). {source: "nts", slug, name}, or null. NTS's search also
+ * gives shows that only share a word ("Panda Bear & Sonic Boom" for Bear Winder), which don't count. Pure.
+ */
+export function ntsShowNamed(body, name) {
+  const want = loose(name);
+  for (const r of body?.results || []) {
+    const slug = /^\/shows\/([\w-]+)\/?$/.exec(r?.article?.path || "")?.[1];
+    if (r.article_type === "show" && slug && want && loose(djName(r.title)) === want) return { source: "nts", slug, name: djName(r.title) };
+  }
+  return null;
+}
+
+/** Look a DJ up on NTS by name: their show, or null. */
+export async function findOnNts(name, { signal } = {}) {
+  const q = new URLSearchParams({ q: name, version: "2", offset: "0", limit: "12" });
+  q.append("types[]", "show");
+  return ntsShowNamed(await getJson(`https://www.nts.live/api/v2/search?${q}`, signal), name);
+}
+
 /**
  * A DJ you'll paste tracklists for, from their name: {source: "pasted", slug, name}. Throws if it looks
  * like a link (one the app can't read).

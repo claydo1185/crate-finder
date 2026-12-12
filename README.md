@@ -89,7 +89,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      **MixesDB** ([mixesdb.com](https://www.mixesdb.com)) adds every DJ's sets from the last 2 years,
      found by their name (club nights, Essential Mixes, podcasts; "VA" pages left out). A set on the
      day of one of their shows is left out as the same show. Add a DJ by name or by their MixesDB
-     category link. On a shop's page each section's heading stays pinned while you scroll its records.
+     category link. A DJ added by name is looked up on NTS too: if they have a show of their own
+     there (named after them, or "… w/ Name"), they're followed through it.
+     On a shop's page each section's heading stays pinned at the top while you scroll its records.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
    has, with the best bet first, and how many your DJs played ("5 played by your DJs"). It shows the last
    counts straight away, and only reads a shop's stock again when it, your playlists, your DJs' shows or

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseLink, djName, ntsEpisodes, mixcloudEpisodes, ntsTracks, mixcloudTracks, tracksOf, key, pageOf, DEFAULT_DJS,
   parseStamp, londonTime, trackidEpisodes, trackidTracks, TRACKID_SHOWS, parseTracklist, fromName,
-  tracklistDate, mixesdbName, mixesdbCategories, mixesdbDate, mixesdbSets, mixesdbTracks,
+  tracklistDate, mixesdbName, mixesdbCategories, mixesdbDate, mixesdbSets, mixesdbTracks, ntsShowNamed,
 } from "../js/djs.js";
 import { buildIndex, matchInventory } from "../js/match.js";
 
@@ -301,4 +301,15 @@ Episode #1598 - with a dash
     { artist: "The Mighty Zaf & Linkwood Pres.", title: "Yokai" },
   ]);
   assert.deepEqual(mixesdbTracks("No tracklist here"), []);
+});
+
+test("a DJ added by name: their own NTS show, not one that shares a word", () => {
+  const show = (title, path) => ({ article_type: "show", title, article: { path } });
+  const shanti = { results: [show("Shanti Celeste", "/shows/shanticeleste"), show("The Cure Takeover", "/shows/the-cure")] };
+  assert.deepEqual(ntsShowNamed(shanti, "shanti celeste"), { source: "nts", slug: "shanticeleste", name: "Shanti Celeste" });
+  const macca = { results: [{ article_type: "episode", title: "Macca", article: { path: "/shows/macca/episodes/x" } },
+    show("The One Glove Breakfast Show w/ Macca", "/shows/macca")] };
+  assert.deepEqual(ntsShowNamed(macca, "Macca"), { source: "nts", slug: "macca", name: "Macca" });
+  assert.equal(ntsShowNamed({ results: [show("Panda Bear & Sonic Boom", "/shows/panda-bear-sonic-boom")] }, "Bear Winder"), null);
+  assert.equal(ntsShowNamed(null, "Bear Winder"), null);
 });

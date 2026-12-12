@@ -328,8 +328,8 @@ async function renderAccounts(el, setup) {
       : html`<section class="card-block">
         <h2>DJs you follow</h2>
         <p class="muted small">Records they played on their latest shows show on a shop's page, under <b>Played by your DJs</b>.
-          The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB (found by the DJ's name), checked
-          for new shows every 6 hours. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
+          The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB, checked for new shows every 6 hours.
+          Type a DJ's name and the app finds their NTS show and MixesDB sets. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
           name, or read the photos of it.</p>
         <div id="dj-list"></div>
         <form class="row" data-form="dj">
@@ -596,17 +596,24 @@ async function addDj(e) {
   const button = form.querySelector("button");
   button.disabled = true;
   try {
-    // A link the app can read, or a name (a MixesDB link gives one): their MixesDB sets are found by it,
-    // and you can paste their other tracklists.
+    // A link the app can read, or a name (a MixesDB link gives one). A name is looked up on NTS, for a show
+    // of theirs; their MixesDB sets are found by it either way, and you can paste their other tracklists.
     const mixesdb = djs.mixesdbName(link);
-    const dj = mixesdb ? djs.fromName(mixesdb) : djs.parseLink(link) ? await djs.lookUp(link) : djs.fromName(link);
+    let dj;
+    if (!mixesdb && djs.parseLink(link)) dj = await djs.lookUp(link);
+    else {
+      const named = djs.fromName(mixesdb || link);
+      button.textContent = "Looking…";
+      dj = (await djs.findOnNts(named.name).catch(() => null)) || named;
+    }
     const pasting = dj.source === "pasted";
     if (djs.list().some((d) => djs.key(d) === djs.key(dj))) toast(`You already follow ${dj.name}.`);
     else {
       djs.save([...djs.list(), dj]);
       form.reset();
-      toast(pasting ? `Added ${dj.name}. Looking for their sets on MixesDB; you can paste tracklists below too.`
-        : `Added ${dj.name}. Their shows are being read.`);
+      toast(pasting ? `Added ${dj.name}. No NTS show of theirs; looking for their sets on MixesDB, and you can paste tracklists below.`
+        : dj.source === "nts" && !djs.parseLink(link) ? `Added ${dj.name}, with their NTS show. Their shows are being read.`
+          : `Added ${dj.name}. Their shows are being read.`);
     }
     drawDjs(el);
     if (pasting) {
@@ -617,6 +624,7 @@ async function addDj(e) {
     toast(err.message || "Couldn't add that.");
   } finally {
     button.disabled = false;
+    button.textContent = "Add";
   }
 }
 
@@ -1686,22 +1694,22 @@ function renderResults(r, force = false) {
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
     <p class="status muted small ${r.error ? "has-err" : ""}">${r.stage || status}</p>`;
   const body = html`
-    ${wants.length ? html`<section class="results wants">
+    ${wants.length ? html`<section class="results res-wants">
       <h2>On your wantlist <span class="count">${sortedWants.length}</span></h2>
       ${wantCards}
     </section>` : ""}
 
-    ${records.length ? html`<section class="results playlists">
+    ${records.length ? html`<section class="results res-playlists">
       <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
       ${recordCards}
     </section>` : ""}
 
-    ${djRecords.length ? html`<section class="results djs">
+    ${djRecords.length ? html`<section class="results res-djs">
       <h2>♫ Played by your DJs <span class="count">${sortedDj.length}</span></h2>
       ${djCards}
     </section>` : ""}
 
-    ${artists.length ? html`<section class="results artists">
+    ${artists.length ? html`<section class="results res-artists">
       <h2>Artists you play <span class="count">${plural(artistListings, "record")}</span></h2>
       ${artistGroups}
     </section>` : ""}
@@ -1741,9 +1749,6 @@ function renderResults(r, force = false) {
   const headSig = fmt(head);
   if (headSig !== r.headSig) {
     $("#res-head", el).innerHTML = r.headSig = headSig;
-    // Section headings stay just under the shop's name while you scroll through their records.
-    const bar = $(".results-head", el);
-    if (bar) el.style.setProperty("--res-head", `${Math.round(bar.getBoundingClientRect().height)}px`);
   }
   render($("#res-status", el), statusBar);
 
