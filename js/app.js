@@ -328,12 +328,13 @@ async function renderAccounts(el, setup) {
       : html`<section class="card-block">
         <h2>DJs you follow</h2>
         <p class="muted small">Records they played on their latest shows show on a shop's page, under <b>Played by your DJs</b>.
-          The tracks come from NTS, Mixcloud and Do!! You!!!'s track ID log, checked for new shows every 6 hours.
-          If a DJ only posts tracklists on Facebook or Instagram, copy the post and paste it under their name.</p>
+          The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB (found by the DJ's name), checked
+          for new shows every 6 hours. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
+          name, or read the photos of it.</p>
         <div id="dj-list"></div>
         <form class="row" data-form="dj">
           <input name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
-            placeholder="NTS or Mixcloud link, or a DJ's name" aria-label="Link to an NTS show or Mixcloud page, or a DJ's name" required>
+            placeholder="NTS, Mixcloud or MixesDB link, or a DJ's name" aria-label="Link to an NTS show, a Mixcloud page or a MixesDB DJ, or a DJ's name" required>
           <button class="primary" type="submit">Add</button>
         </form>
       </section>
@@ -383,6 +384,7 @@ function onAccountsClick(e) {
     drawDjs(el);
     toast(`${dj.name} removed.`);
   }
+  if (act === "dj-photos") $("[data-photos]", e.target.closest("form"))?.click();
   if (act === "dj-unpaste") {
     const dj = djs.list().find((d) => djs.key(d) === e.target.closest("[data-dj]")?.dataset.dj);
     if (!dj) return;
@@ -404,6 +406,10 @@ function onAccountsClick(e) {
 }
 
 function onAccountsChange(e) {
+  if (e.target.matches?.("[data-photos]")) {
+    readTracklistPhotos(e.target);
+    return;
+  }
   const id = e.target.dataset?.pl;
   if (!id) return;
   const skipped = skippedIds(sp.cachedPlaylists() || []);
@@ -447,7 +453,8 @@ function djStatus(dj, data) {
   const where = djs.SOURCE_NAMES[dj.source] || dj.source;
   if (!data) return "Reading their shows…";
   const shows = data.shows || [];
-  const read = shows.filter((s) => !s.pasted && s.tracks.length);
+  const read = shows.filter((s) => !s.pasted && !s.mixesdb && s.tracks.length);
+  const mixes = shows.filter((s) => s.mixesdb && s.tracks.length);
   const pasted = shows.filter((s) => s.pasted);
   const count = (list) => list.reduce((n, s) => n + s.tracks.length, 0);
   const parts = [];
@@ -456,10 +463,15 @@ function djStatus(dj, data) {
       data.error ? " · couldn't check for new shows" : ""}`);
   } else if (dj.source !== "pasted") {
     parts.push(data.error ? `Couldn't read it: ${data.error}`
-      : shows.some((s) => !s.pasted) ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
+      : shows.some((s) => !s.pasted && !s.mixesdb) ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
+  }
+  if (mixes.length) {
+    parts.push(`MixesDB: ${plural(count(mixes), "track")} from ${plural(mixes.length, "set")}, latest ${shortDate(Math.max(...mixes.map((s) => s.date)))}`);
+  } else if (data.mixesdb !== undefined && dj.source === "pasted") {
+    parts.push(data.mixesdb ? "No sets from the last 2 years on MixesDB" : "Not on MixesDB");
   }
   if (pasted.length) parts.push(`${plural(count(pasted), "track")} pasted, from ${plural(pasted.length, "tracklist")}`);
-  else if (dj.source === "pasted") parts.push("Paste a tracklist to start");
+  else if (dj.source === "pasted" && !mixes.length) parts.push("Paste a tracklist to start");
   return parts.join(" · ");
 }
 
@@ -485,8 +497,13 @@ async function drawDjs(el) {
         <summary>Paste a tracklist</summary>
         <button class="link" type="button" data-act="dj-unpaste" data-dj="${k}" hidden>Forget the pasted tracks</button>
         <form data-form="paste" data-dj="${k}">
+          <div class="photo-read">
+            <button class="secondary" type="button" data-act="dj-photos">Read from photos</button>
+            <span class="muted small">A typed tracklist in a photo, like Luke Una's: save them or screenshot them, then pick them all.</span>
+            <input type="file" accept="image/*" multiple hidden data-photos aria-label="Photos of a tracklist for ${dj.name}">
+          </div>
           <textarea name="text" rows="6" class="wide" aria-label="Tracklist for ${dj.name}"
-            placeholder="Paste a Facebook or Instagram post, or a show's description. Lines like “Artist – Title” are kept."></textarea>
+            placeholder="Paste a post, a show's description, or a 1001Tracklists or MixesDB page. Lines like “Artist – Title” are kept."></textarea>
           <p class="muted small" data-paste-note>Nothing pasted yet.</p>
           <button class="primary" type="submit" disabled>Save tracks</button>
         </form>
@@ -510,8 +527,10 @@ function onPasteInput(e) {
   const form = e.target.closest("[data-form=paste]");
   if (!form) return;
   const tracks = djs.parseTracklist(form.elements.text.value);
+  const date = djs.tracklistDate(form.elements.text.value);
   const shown = tracks.slice(0, 2).map((t) => `${t.artist} – ${t.title}`).join(", ");
-  $("[data-paste-note]", form).textContent = tracks.length ? `${plural(tracks.length, "track")} found: ${shown}${tracks.length > 2 ? ", …" : ""}`
+  $("[data-paste-note]", form).textContent = tracks.length
+    ? `${plural(tracks.length, "track")} found${date ? `, from the show on ${shortDate(date)}` : ""}: ${shown}${tracks.length > 2 ? ", …" : ""}`
     : form.elements.text.value.trim() ? "No “Artist – Title” lines found." : "Nothing pasted yet.";
   const button = $("button[type=submit]", form);
   button.disabled = !tracks.length;
@@ -527,12 +546,45 @@ async function savePaste(e) {
   if (!dj || !tracks.length) return;
   $("button[type=submit]", form).disabled = true;
   try {
-    await djs.addPasted(dj, tracks);
+    const now = Date.now();
+    await djs.addPasted(dj, tracks, now, djs.tracklistDate(form.elements.text.value, now) || now);
     toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
   } catch (err) {
     toast("Couldn't save them on this phone.");
   }
   drawDjs(el);
+}
+
+/**
+ * Read from photos: the typed lines in them go into the paste box, after anything already there, for you to
+ * check before saving. The reader loads the first time (about 6 MB) and runs on the phone.
+ */
+async function readTracklistPhotos(input) {
+  const form = input.closest("[data-form=paste]");
+  const files = [...input.files];
+  input.value = ""; // the same photos can be picked again
+  if (!form || !files.length) return;
+  const note = $("[data-paste-note]", form);
+  const button = $("[data-act=dj-photos]", form);
+  button.disabled = true;
+  try {
+    const { readPhotos } = await import("./ocr.js");
+    const text = await readPhotos(files, {
+      onLoad: (f) => { note.textContent = `Getting the text reader ready… ${Math.round(f * 100)}%`; },
+      onStep: (i, n) => { note.textContent = n > 1 ? `Reading photo ${i} of ${n}…` : "Reading the photo…"; },
+    });
+    const box = form.elements.text;
+    box.value = [box.value.trim(), text].filter(Boolean).join("\n");
+    box.rows = Math.min(16, Math.max(6, box.value.split("\n").length + 1));
+    box.dispatchEvent(new Event("input", { bubbles: true })); // counts the tracks, as when you paste
+    note.textContent = text.trim() ? `${note.textContent} Check the lines: fix any letters it misread, or a missing dash, before saving.`
+      : "Couldn't make out any typed lines. Try a closer, straighter photo.";
+  } catch (err) {
+    console.warn("Reading photos failed", err);
+    note.textContent = "Couldn't read the photos on this phone.";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function addDj(e) {
@@ -544,14 +596,17 @@ async function addDj(e) {
   const button = form.querySelector("button");
   button.disabled = true;
   try {
-    // A link the app can read, or a name: then you paste their tracklists.
-    const dj = djs.parseLink(link) ? await djs.lookUp(link) : djs.fromName(link);
+    // A link the app can read, or a name (a MixesDB link gives one): their MixesDB sets are found by it,
+    // and you can paste their other tracklists.
+    const mixesdb = djs.mixesdbName(link);
+    const dj = mixesdb ? djs.fromName(mixesdb) : djs.parseLink(link) ? await djs.lookUp(link) : djs.fromName(link);
     const pasting = dj.source === "pasted";
     if (djs.list().some((d) => djs.key(d) === djs.key(dj))) toast(`You already follow ${dj.name}.`);
     else {
       djs.save([...djs.list(), dj]);
       form.reset();
-      toast(pasting ? `Added ${dj.name}. Paste a tracklist of theirs below.` : `Added ${dj.name}. Their shows are being read.`);
+      toast(pasting ? `Added ${dj.name}. Looking for their sets on MixesDB; you can paste tracklists below too.`
+        : `Added ${dj.name}. Their shows are being read.`);
     }
     drawDjs(el);
     if (pasting) {
@@ -1631,22 +1686,22 @@ function renderResults(r, force = false) {
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
     <p class="status muted small ${r.error ? "has-err" : ""}">${r.stage || status}</p>`;
   const body = html`
-    ${wants.length ? html`<section class="results">
+    ${wants.length ? html`<section class="results wants">
       <h2>On your wantlist <span class="count">${sortedWants.length}</span></h2>
       ${wantCards}
     </section>` : ""}
 
-    ${records.length ? html`<section class="results">
+    ${records.length ? html`<section class="results playlists">
       <h2>On your playlists <span class="count">${sortedRecords.length}</span></h2>
       ${recordCards}
     </section>` : ""}
 
-    ${djRecords.length ? html`<section class="results">
-      <h2>Played by your DJs <span class="count">${sortedDj.length}</span></h2>
+    ${djRecords.length ? html`<section class="results djs">
+      <h2>♫ Played by your DJs <span class="count">${sortedDj.length}</span></h2>
       ${djCards}
     </section>` : ""}
 
-    ${artists.length ? html`<section class="results">
+    ${artists.length ? html`<section class="results artists">
       <h2>Artists you play <span class="count">${plural(artistListings, "record")}</span></h2>
       ${artistGroups}
     </section>` : ""}
@@ -1686,6 +1741,9 @@ function renderResults(r, force = false) {
   const headSig = fmt(head);
   if (headSig !== r.headSig) {
     $("#res-head", el).innerHTML = r.headSig = headSig;
+    // Section headings stay just under the shop's name while you scroll through their records.
+    const bar = $(".results-head", el);
+    if (bar) el.style.setProperty("--res-head", `${Math.round(bar.getBoundingClientRect().height)}px`);
   }
   render($("#res-status", el), statusBar);
 
@@ -2436,11 +2494,28 @@ let hunt = null; // while hunting: {ctrl, scope, reading, readIdx, nShops, pct, 
 const huntFailed = new Map(); // shop key -> why its stock couldn't be read
 let bzRetry = 0;
 
-/** The shops a hunt covers: the one you came from, or all shops near you. */
+/** A Bargains scope, as shop keys: none means all shops near you. (Keys never have commas in them.) */
+const scopeKeys = (scope) => (scope ? scope.split(",").filter(Boolean) : []);
+
+/** The shops a hunt covers: the ones you picked (or came from, with a shop's tag button), else all shops near you. */
 function bargainShops(scope) {
   if (!scope) return nearShops();
-  const s = shops.get(scope);
-  return s && shops.isLinked(s) ? [s] : [];
+  const far = (s) => (here && shops.onMap(s) ? shops.distanceM(here, s) : Infinity);
+  return scopeKeys(scope).map((k) => shops.get(k)).filter((s) => s && shops.isLinked(s))
+    .sort((a, b) => far(a) - far(b)); // the nearest read first
+}
+
+/** What a scope is called, for messages: "Egg Records", "3 shops", or "" for all shops near you. */
+function scopeName(scope) {
+  if (!scope) return "";
+  const list = bargainShops(scope);
+  return list.length === 1 ? list[0].name : plural(list.length, "shop");
+}
+
+/** The shops Bargains can hunt in: those you can walk into near you, nearest first, then online shops. */
+function pickableShops() {
+  const online = linkedShops().filter((s) => !shops.onMap(s)).sort((a, b) => a.name.localeCompare(b.name));
+  return [...nearShops(), ...online];
 }
 
 /** Add listings to the pool (each once). group: also add them to the records worth checking. */
@@ -2573,9 +2648,13 @@ async function refreshBargains() {
 
 async function renderBargains() {
   await shops.load();
-  const scope = route.arg && shops.get(route.arg) ? route.arg : "";
+  // The shops in the address (picked, or a shop's tag button), else the ones you picked last time; "all": near you.
+  const asked = route.arg === "all" ? "" : route.arg || prefs.get("bargainScope", "");
+  const scope = scopeKeys(asked).filter((k) => { const s = shops.get(k); return s && shops.isLinked(s); }).join(",");
+  if (scope) prefs.set("bargainScope", scope);
+  else prefs.del("bargainScope");
   if (hunt && hunt.scope !== scope) {
-    const was = hunt.scope ? shops.get(hunt.scope)?.name : "";
+    const was = scopeName(hunt.scope);
     stopHunt();
     toast(`Stopped the hunt ${was ? `at ${was}` : "in shops near you"}. Tap Hunt to look here.`, 5000);
   }
@@ -2884,12 +2963,42 @@ function moneyList(cheapest, flips, smaller, showShop, isNew) {
     </section>` : ""}`;
 }
 
+/**
+ * Bargains' shop picker: a bar saying which shops the hunt covers, opening into a list of the shops
+ * near you (and online shops) to tick. Showing them goes to #/bargains/<keys>; "All near you" to #/bargains/all.
+ */
+function shopPicker() {
+  const list = pickableShops();
+  if (!list.length) return "";
+  const keys = new Set(scopeKeys(bz.scope));
+  const near = nearShops().length;
+  const now = !bz.scope ? (here ? `All ${near} near you` : `All ${near} shops`) : scopeName(bz.scope);
+  const line = (s) => {
+    const at = Math.max(0, ...shops.linksFor(s).map((u) => dg.savedAt(u)));
+    return [
+      shops.onMap(s) ? here && shops.formatDistance(shops.distanceM(here, s)) : "Online",
+      at ? `stock read ${ago(at)}` : "stock not read yet",
+    ].filter(Boolean).join(" · ");
+  };
+  const firstOnline = list.findIndex((s) => !shops.onMap(s));
+  return html`<details class="shop-pick">
+    <summary><span>Shops</span><b>${now}</b></summary>
+    <ul>${list.map((s, i) => html`${i === firstOnline && i > 0 ? html`<li class="pick-group">Online shops</li>` : ""}<li><label>
+      <input type="checkbox" name="bz-shop" value="${s.key}" aria-label="${s.name}" ${keys.has(s.key) ? html`checked` : ""}>
+      <span><b>${s.name}</b><small>${line(s)}</small></span></label></li>`)}</ul>
+    <div class="pick-actions">
+      <button type="button" class="secondary" data-act="bz-all-shops">All near you</button>
+      <button type="button" class="primary" data-act="bz-pick-shops" ${keys.size ? "" : html`disabled`}>${keys.size ? `Show ${plural(keys.size, "shop")}` : "Show shops"}</button>
+    </div>
+  </details>`;
+}
+
 /** Draw Bargains from what's known. The list waits while your finger is on the screen. force: redraw now. */
 function drawBargains(force = false) {
   const el = $("#view-bargains");
   if (el.hidden || !$("#bz-list", el)) return;
   const h = hunt && hunt.scope === bz.scope ? hunt : null;
-  const shop = bz.scope ? shops.get(bz.scope) : null;
+  const picked = bz.scope ? bz.shops : null; // the shops you picked, or null for all near you
   const { below, cheapest, checked, must, flips, smaller, genres, unknownGenre, listed } = bargainsFound();
   const genre = bargainGenre();
   const unchecked = bz.groups.length - checked;
@@ -2904,15 +3013,18 @@ function drawBargains(force = false) {
   const format = currentFormat();
 
   const records = genre ? `${genre} records` : "Records";
-  render($("#bz-scope", el), shop
-    ? html`<p class="muted">${records} at <b>${shop.name}</b> ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
-      : "that cost well below what they go for on Discogs, for their condition"}.
-      <a href="#/bargains">All shops near you</a></p>`
-    : html`<p class="muted">${records} in shops ${here ? "near you" : "you've linked"} ${moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
-      : "that cost well below what they go for on Discogs, for their condition"}.</p>`);
+  const what = moneySort() ? `you could resell on Discogs for £${flipTarget()} or more profit`
+    : "that cost well below what they go for on Discogs, for their condition";
+  const names = (picked || []).slice(0, 3).map((s) => html`<b>${s.name}</b>`);
+  if (picked?.length > 3) names.push(html`${plural(picked.length - 3, "more shop")}`);
+  const at = names.length > 1 ? html`${names.slice(0, -1).map((n, i) => (i ? html`, ${n}` : n))} and ${names.at(-1)}` : names[0];
+  render($("#bz-scope", el), picked?.length
+    ? html`<p class="muted">${records} at ${at} ${what}.</p>`
+    : html`<p class="muted">${records} in shops ${here ? "near you" : "you've linked"} ${what}.</p>`);
 
   const label = !checked ? "Hunt for bargains" : unchecked ? "Keep hunting" : "Look for new stock";
   const head = html`
+    ${shopPicker()}
     ${h ? html`<button type="button" class="secondary wide" data-act="stop-hunt">Stop hunting</button>`
       : bz.shops.length ? html`<button type="button" class="primary wide" data-act="hunt">${label}</button>` : ""}
     <div class="filters">
@@ -2945,7 +3057,7 @@ function drawBargains(force = false) {
     </div>`;
   const headSig = fmt(head);
   // Not while you're picking from one of its menus (the counts change as a hunt finds bargains).
-  const picking = !force && document.activeElement?.closest?.("#bz-head select");
+  const picking = (!force && document.activeElement?.closest?.("#bz-head select")) || $("#bz-head .shop-pick[open]");
   if (headSig !== bz.head && !picking) $("#bz-head", el).innerHTML = bz.head = headSig;
 
   const found = below.length + cheapest.length;
@@ -2967,7 +3079,7 @@ function drawBargains(force = false) {
     const stock = h.stockDone ? 1 : (h.readIdx + h.pct / 100) / Math.max(1, h.nShops);
     bar = Math.min(stock, checked / Math.max(1, bz.groups.length)); // done when the stock is read and every record checked
   } else if (!bz.shops.length) {
-    status = bz.scope ? "This shop isn't linked to Discogs." : "No shops yet. Tap a shop on the map to link it.";
+    status = bz.scope ? "The shops you picked aren't linked to Discogs any more. Pick others above." : "No shops yet. Tap a shop on the map to link it.";
   } else if (!bz.pool.length) {
     status = money ? `Crate Finder reads the stock of ${bz.shops.length === 1 ? "the shop" : plural(bz.shops.length, "shop")}, then checks prices on
       Discogs, dearest first: records that could make you £${target} selling them on Discogs. That's every webshop copy, and Discogs
@@ -3304,6 +3416,17 @@ function huntBadge(tell = false) {
 }
 
 $("#view-bargains").addEventListener("click", (e) => {
+  if (e.target.closest("[data-act=bz-all-shops]")) {
+    go("#/bargains/all");
+    return;
+  }
+  if (e.target.closest("[data-act=bz-pick-shops]")) {
+    const keys = [...document.querySelectorAll("#bz-head [name=bz-shop]:checked")].map((c) => c.value);
+    const picker = e.target.closest(".shop-pick");
+    if (picker) picker.open = false;
+    go(keys.length ? `#/bargains/${keys.map(encodeURIComponent).join(",")}` : "#/bargains/all");
+    return;
+  }
   if (e.target.closest("[data-act=hunt]")) {
     startHunt();
     return;
@@ -3333,6 +3456,13 @@ $("#view-bargains").addEventListener("click", (e) => {
 });
 
 $("#view-bargains").addEventListener("change", (e) => {
+  if (e.target.matches("[name=bz-shop]")) { // ticking shops: say how many will show
+    const n = document.querySelectorAll("#bz-head [name=bz-shop]:checked").length;
+    const show = $("#bz-head [data-act=bz-pick-shops]");
+    show.disabled = !n;
+    show.textContent = n ? `Show ${plural(n, "shop")}` : "Show shops";
+    return;
+  }
   if (e.target.matches("[data-bz-sort]")) {
     const was = moneySort();
     prefs.set("bargainSort", e.target.value);

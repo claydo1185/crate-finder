@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseLink, djName, ntsEpisodes, mixcloudEpisodes, ntsTracks, mixcloudTracks, tracksOf, key, pageOf, DEFAULT_DJS,
   parseStamp, londonTime, trackidEpisodes, trackidTracks, TRACKID_SHOWS, parseTracklist, fromName,
+  tracklistDate, mixesdbName, mixesdbCategories, mixesdbDate, mixesdbSets, mixesdbTracks,
 } from "../js/djs.js";
 import { buildIndex, matchInventory } from "../js/match.js";
 
@@ -207,4 +208,97 @@ test("pasted tracks match a shop's records like a show's", () => {
   ], buildIndex(tracks));
   assert.deepEqual(records.map((m) => m.listing.id), [1]);
   assert.ok(records[0].record.playlists.has("dj:pasted:luke-una"));
+});
+
+test("1001Tracklists and MixesDB pages pasted: cue marks, w/ and unknown tracks", () => {
+  const page = [
+    "01 [12:34] Kerri Chandler - Rain [MADHOUSE]",
+    "w/ Joe Smooth - Promised Land",
+    "ID - ID",
+    "Moodymann - ID",
+    "[107] Rufus & Chaka Khan - Body Heat",
+    "[1:42:10] Pépé Bradock - Deep Burnt",
+    "? - ?",
+    "Syreeta - Tiki Tiki Donga,",
+  ].join("\n");
+  assert.deepEqual(parseTracklist(page), [
+    { artist: "Kerri Chandler", title: "Rain" },
+    { artist: "Joe Smooth", title: "Promised Land" },
+    { artist: "Rufus & Chaka Khan", title: "Body Heat" },
+    { artist: "Pépé Bradock", title: "Deep Burnt" },
+    { artist: "Syreeta", title: "Tiki Tiki Donga" },
+  ]);
+});
+
+test("a pasted tracklist's show date, day first", () => {
+  const now = Date.UTC(2026, 11, 12, 10);
+  assert.equal(tracklistDate("3 hours for your listening pleasure\nWWFM 11.11.26 luke una", now), Date.UTC(2026, 10, 11, 12));
+  assert.equal(tracklistDate("Show of 02/12/2026", now), Date.UTC(2026, 11, 2, 12));
+  assert.equal(tracklistDate("2026-11-06 - Bear Winder", now), Date.UTC(2026, 10, 6, 12));
+  assert.equal(tracklistDate("31.02.26", now), null); // no such day
+  assert.equal(tracklistDate("12.12.19", now), null); // years back: something else
+  assert.equal(tracklistDate("Kerri Chandler - Rain", now), null);
+});
+
+test("MixesDB: a DJ's category, by link or name", () => {
+  assert.equal(mixesdbName("https://www.mixesdb.com/w/Category:Bear_Winder"), "Bear Winder");
+  assert.equal(mixesdbName("mixesdb.com/w/Category:Charlie_Bones?x=1"), "Charlie Bones");
+  assert.equal(mixesdbName("https://www.nts.live/shows/macca"), null);
+  assert.deepEqual(mixesdbCategories("Luke Una"), ["Category:Luke_Una"]);
+  assert.deepEqual(mixesdbCategories("luke  una"), ["Category:luke_una", "Category:Luke_Una"]);
+});
+
+test("MixesDB: the sets worth reading, newest first", () => {
+  const now = Date.UTC(2026, 11, 12);
+  assert.equal(mixesdbDate("2026-11-06 - Bear Winder - Soul Heaven Radio 024"), Date.UTC(2026, 10, 6, 12));
+  assert.ok(Number.isNaN(mixesdbDate("Bear Winder")));
+  const members = [
+    { pageid: 1, title: "2025-03-01 - Luke Una - Essential Mix" },
+    { pageid: 2, title: "2026-11-06 - Bear Winder - Soul Heaven Radio 024" },
+    { pageid: 3, title: "2022-02-13 - VA @ You're A Melody, Corsica Studios" }, // a night's sets: who played what?
+    { pageid: 4, title: "2026-08-01 - VA @ Dekmantel Festival" },
+    { pageid: 5, title: "2018-10-01 - Macca & Loz Contreras - SUNANDBASS Podcast 76" }, // too old
+  ];
+  assert.deepEqual(mixesdbSets(members, now).map((x) => [x.id, x.name]), [
+    ["mixesdb:2", "Bear Winder - Soul Heaven Radio 024"],
+    ["mixesdb:1", "Luke Una - Essential Mix"],
+  ]);
+});
+
+test("MixesDB: a set's tracks from its wiki text", () => {
+  const listed = `== File details ==
+{{StandardShow1h}}
+
+== Tracklist ==
+<list>
+[02] Federal Hill - We Got It Goin On
+[06] Karess - Love (A Wonderful Thing) [Fresh]
+[10] ?
+[19] [[Mike Delgado]] - Byrdman's Revenge (Mutiny's Trigger To Love Mix) [Sunflower]
+...
+</list>
+
+[[Category:2026]]
+[[Category:Bear Winder]]`;
+  assert.deepEqual(mixesdbTracks(listed), [
+    { artist: "Federal Hill", title: "We Got It Goin On" },
+    { artist: "Karess", title: "Love (A Wonderful Thing)" },
+    { artist: "Mike Delgado", title: "Byrdman's Revenge (Mutiny's Trigger To Love Mix)" },
+  ]);
+  const numbered = `== Notes ==
+Episode #1598 - with a dash
+
+== Tracklist ==
+# [00:00] Grupo Serenata - Sodade, Tem Pena D'Mim [Not On Label]
+# [66:15] + River Ocean Feat. India - Love & Happiness [Strictly Rhythm]
+# [42:54] The Mighty Zaf & Linkwood Pres. - Yokai ['80s - ES-12005]
+
+== Comments ==
+# Someone - Not A Track`;
+  assert.deepEqual(mixesdbTracks(numbered), [
+    { artist: "Grupo Serenata", title: "Sodade, Tem Pena D'Mim" },
+    { artist: "River Ocean Feat. India", title: "Love & Happiness" },
+    { artist: "The Mighty Zaf & Linkwood Pres.", title: "Yokai" },
+  ]);
+  assert.deepEqual(mixesdbTracks("No tracklist here"), []);
 });

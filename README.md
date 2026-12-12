@@ -78,7 +78,18 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      the post, or a SoundCloud description, and paste it under their name in Settings. The app keeps the
      lines that look like "Artist – Title" (any dash) or "Title by Artist", leaves out numbers, times,
      bullets and emoji, and skips links, hashtags and chat. It says how many tracks it found before you
-     save. A pasted tracklist counts as a show on the day you pasted it; **Forget pasted** removes them.
+     save. A pasted tracklist counts as a show on the date it gives ("WWFM 11.11.26"), or the day you
+     pasted it; **Forget pasted** removes them. Pasted 1001Tracklists and MixesDB pages work too (cue
+     marks, "w/" and "ID - ID" lines are handled). 1001Tracklists can't be read by the app itself: it
+     blocks automated reading.
+     **Read from photos** reads a typed tracklist in photos, like Luke Una's Instagram carousels: save
+     the photos (or screenshot them), tap it and pick them all. Tesseract (vendor/tesseract, about 6 MB,
+     loaded the first time) reads them on the phone; coloured ink is faded so handwritten notes drop
+     out, and the typed lines go into the paste box for you to check before saving.
+     **MixesDB** ([mixesdb.com](https://www.mixesdb.com)) adds every DJ's sets from the last 2 years,
+     found by their name (club nights, Essential Mixes, podcasts; "VA" pages left out). A set on the
+     day of one of their shows is left out as the same show. Add a DJ by name or by their MixesDB
+     category link. On a shop's page each section's heading stays pinned while you scroll its records.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
    has, with the best bet first, and how many your DJs played ("5 played by your DJs"). It shows the last
    counts straight away, and only reads a shop's stock again when it, your playlists, your DJs' shows or
@@ -120,7 +131,11 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    later. It also carries on while you use the rest of the app, going after whatever you're doing there:
    the Bargains tab shows a pulsing dot while it hunts and a count of bargains you haven't seen, and a
    must-buy pops up as a message. If Discogs asks for a pause or the connection drops, the hunt waits
-   (with a countdown) and carries on. Tap the tag button on a shop's page for bargains in just that shop.
+   (with a countdown) and carries on.
+   **Pick the shops:** tap the **Shops** bar at the top and tick one or several (nearest first, each
+   saying whether its stock has been read), then **Show N shops**. **All near you** goes back to every
+   shop near you. Bargains remembers your pick, so a hunt in your shops carries on when you come back
+   to the tab. The tag button on a shop's page opens Bargains for just that shop.
    - **Condition means the record and its sleeve**: a copy counts as the worse of the two, since buyers
      on Discogs look at both. A Near Mint record in a VG+ sleeve is a VG+ copy; one in a VG sleeve, or
      with no cover, isn't a bargain at all, and the hunt doesn't spend a price check on it. A generic

@@ -302,6 +302,10 @@ input:focus-visible, button:focus-visible, a:focus-visible, select:focus-visible
 .dj-paste form { margin-top: 10px; }
 .dj-paste [data-paste-note] { margin: 6px 0 10px; }
 .dj-paste form .primary { width: 100%; }
+/* Read from photos, above the paste box. */
+.photo-read { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 10px; }
+.photo-read button { min-height: 44px; padding: 11px 14px 8px; font-size: 0.95rem; white-space: nowrap; }
+.photo-read .small { line-height: 1.3; }
 .dj-paste > button.link { display: block; margin-top: 8px; }
 textarea {
   display: block;
@@ -646,6 +650,16 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   text-transform: none;
 }
 .count { color: var(--muted); font-weight: 500; font-size: 0.9rem; font-family: var(--mono); }
+/* On a shop's page each section's heading is a full-width strip that stays just under the shop's name
+   while you scroll through its records, so you can tell your playlists' records from your DJs'. */
+#view-results .results h2 {
+  position: sticky;
+  top: var(--res-head, 64px);
+  z-index: 3;
+  width: auto;
+}
+#view-results .results.djs h2 { background: var(--signal); color: var(--signal-ink); }
+#view-results .results.djs h2 .count { background: var(--ink); color: var(--bg); }
 
 /* A record row: square cover with a play box, condensed title, mono details, the price set big. */
 .item {
@@ -941,6 +955,49 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
 #bz-status { white-space: normal; }
 #bz-status p { margin: 0; }
 #bz-status .progress { margin-bottom: 8px; }
+/* Bargains' shop picker: which shops the hunt covers, a bar that opens into a checklist. */
+.shop-pick { margin: 0 0 12px; border: 2px solid var(--ink); background: var(--card); }
+.shop-pick summary { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 12px; cursor: pointer; list-style: none; user-select: none; }
+.shop-pick summary::-webkit-details-marker { display: none; }
+.shop-pick summary span { flex: none; color: var(--muted); font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.shop-pick summary b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--display);
+  font-size: 1.2rem;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-transform: uppercase;
+  padding-top: 3px;
+}
+.shop-pick summary::after { content: "▾"; flex: none; font-size: 0.95rem; }
+.shop-pick[open] summary { border-bottom: 1.5px solid var(--ink); }
+.shop-pick[open] summary::after { content: "▴"; }
+.shop-pick ul { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; }
+.shop-pick li label { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; cursor: pointer; }
+.shop-pick li + li label { border-top: 1px solid var(--line); }
+.shop-pick input[type=checkbox] { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
+@media (prefers-color-scheme: dark) { .shop-pick input[type=checkbox] { accent-color: var(--signal); } }
+.shop-pick li span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.shop-pick li b { font-family: var(--display); font-size: 1.1rem; letter-spacing: 0.02em; line-height: 1; text-transform: uppercase; padding-top: 2px; }
+.shop-pick li small { color: var(--muted); font-family: var(--mono); font-size: 0.66rem; letter-spacing: 0.02em; text-transform: uppercase; }
+.shop-pick li.pick-group {
+  padding: 10px 12px 6px;
+  border-top: 1.5px solid var(--ink);
+  background: var(--chip);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.shop-pick li.pick-group + li label { border-top: 0; }
+.pick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 12px 12px; border-top: 1.5px solid var(--ink); }
+.pick-actions button { min-height: 46px; font-size: 1rem; }
+
 /* A bargain just found during a hunt slides in and flashes signal colour. */
 .fresh .item { animation: found 1.8s ease-out; }
 @keyframes found {

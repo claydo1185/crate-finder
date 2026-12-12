@@ -2,8 +2,10 @@
 // its page ("Played by your DJs"), as records from your playlists do. NTS and Mixcloud let apps read
 // shows and their tracklists straight from the browser. A DJ who doesn't post tracklists (many don't
 // on Mixcloud) has nothing to read: Settings says so. Do!! You!!! posts none either, but its track ID
-// log (doyoutrackid.com) lists every track the station plays, so a show there is a time slot. For DJs
-// who only post tracklists on Facebook or Instagram (Luke Una), you paste them: see parseTracklist.
+// log (doyoutrackid.com) lists every track the station plays, so a show there is a time slot. MixesDB,
+// a wiki of DJ sets' tracklists, adds every DJ's sets by their name (club nights, Essential Mixes,
+// podcasts): see mixesdbSets. For DJs who only post tracklists on Facebook or Instagram (Luke Una), you
+// paste them, or read them from photos (ocr.js): see parseTracklist.
 
 import { prefs, idb } from "./store.js";
 import { artistParts } from "./match.js";
@@ -28,7 +30,9 @@ export const SHOWS = 30; // each DJ's latest shows that are read
 const NTS_PAGE = 12; // NTS gives at most 12 episodes a request
 const REFRESH_MS = 6 * 3600e3; // look for new shows after 6 hours
 const RECHECK_EMPTY_MS = 3 * 864e5; // a show's tracklist can go up a few days after it airs
-export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted" };
+export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB" };
+const MIXESDB = "https://www.mixesdb.com/w/api.php";
+const MIXESDB_YEARS = 2; // what they play now; an older namesake's sets stay out too (there's a drum & bass Macca)
 
 export function key(dj) {
   return `dj:${dj.source}:${dj.slug.toLowerCase()}`;
@@ -91,7 +95,7 @@ export function djName(showName) {
 export function fromName(text) {
   const name = (text || "").trim().replace(/\s+/g, " ");
   if (!name || /:\/\/|^www\.|\.(com|net|org|live|fm|io|co)\b|\//i.test(name)) {
-    throw new Error("Paste a link to an NTS show (nts.live/shows/…) or a Mixcloud page (mixcloud.com/…), or type the DJ's name.");
+    throw new Error("Paste a link to an NTS show (nts.live/shows/…), a Mixcloud page (mixcloud.com/…) or a MixesDB DJ (mixesdb.com/w/Category:…), or type the DJ's name.");
   }
   const slug = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return { source: "pasted", slug: slug || "dj", name };
@@ -201,7 +205,10 @@ export function trackidTracks(body, slot, day) {
 // What's around a track on a tracklist line: bullets, numbers, times, emoji.
 const BULLETS = /^[\s•·*▪►▶◦●○■□➤→>|~+]+/u;
 const DASH_BULLET = /^[-–—]\s+/;
-const TIME = /^[[(]?\d{1,2}(?::\d{2}){1,2}[\])]?\s*[-–—:.]?\s*/;
+const TIME = /^[[(]?\d{1,3}(?::\d{2}){1,2}[\])]?\s*[-–—:.]?\s*/; // "12:34", "[1:02:33]", MixesDB's "[105:12]"
+const CUE = /^\[\d{1,3}\]\s*/; // MixesDB's minute marks: "[02]", "[107]"
+const PLAYED_WITH = /^w\/\s*/i; // 1001Tracklists: "w/ Artist - Title", played over the track before
+const UNKNOWN = /^(?:\?+|id|unknown|n\/a)$/i; // "? - ?", "ID - ID": a track nobody named
 const NUMBER = /^(?:#?\d{1,3}\s*[.)\]:]|0\d(?=\s))\s*/; // "1." "01)" "#3:" or a padded "01 "
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D\u20E3]/gu;
 const NOT_TRACKS = /^(?:track ?list(?:ing)?|playlist|mixed|presented|hosted|produced|recorded|artwork|photo)\b/i;
@@ -212,7 +219,8 @@ function trackLine(raw) {
   if (!line || /https?:\/\/|www\.|^#|@\w|:$/i.test(line) || line.length > 150) return null;
   for (let before = ""; before !== line;) { // strip bullets, numbers and times, in any order
     before = line;
-    line = line.replace(BULLETS, "").replace(DASH_BULLET, "").replace(TIME, "").replace(NUMBER, "").trim();
+    line = line.replace(BULLETS, "").replace(DASH_BULLET, "").replace(TIME, "").replace(CUE, "").replace(NUMBER, "")
+      .replace(PLAYED_WITH, "").trim();
   }
   if (NOT_TRACKS.test(line)) return null;
   let artist;
@@ -229,9 +237,11 @@ function trackLine(raw) {
   }
   artist = artist.replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
   title = title.replace(/\s*\[[^\]]*\]\s*$/, "") // a label at the end: "[Rush Hour]"
+    .replace(/[\s,;:]+$/, "") // "Tiki Tiki Donga, respect to Rick" read as far as the comma
     .replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
   // A sentence with a dash in it isn't a track: "My latest show is up on Worldwide FM - listen back…"
   if (!artist || !title || artist.length > 60 || artist.split(" ").length > 7 || title.length > 100) return null;
+  if (UNKNOWN.test(artist) || UNKNOWN.test(title)) return null;
   return { artist, title };
 }
 
@@ -251,6 +261,134 @@ export function parseTracklist(text) {
     out.push(t);
   }
   return out;
+}
+
+/**
+ * The show's date in a pasted tracklist, if it gives one: "WWFM 11.11.26", "11/11/2026" or "2026-11-11"
+ * (day first, as in the UK). Noon that day (UTC) in ms, or null; a date more than a year back or in the
+ * future doesn't count. Pure.
+ */
+export function tracklistDate(text, now = Date.now()) {
+  const s = String(text || "");
+  const iso = /\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/.exec(s);
+  const uk = /\b(\d{1,2})[./](\d{1,2})[./](20\d{2}|\d{2})\b/.exec(s);
+  const [y, m, d] = iso ? [+iso[1], +iso[2], +iso[3]] : uk ? [+uk[3] < 100 ? 2000 + +uk[3] : +uk[3], +uk[2], +uk[1]] : [];
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const at = Date.UTC(y, m - 1, d, 12);
+  if (new Date(at).getUTCDate() !== d || at > now + 864e5 || at < now - 366 * 864e5) return null;
+  return at;
+}
+
+// ---------------------------------------------------------------------------
+// MixesDB: its wiki API lets other sites read it. A DJ's sets are the pages in their category
+// ("Category:Luke_Una"), titled "2026-11-06 - Bear Winder - Soul Heaven Radio 024".
+
+const mixesdbUrl = (params) => `${MIXESDB}?${new URLSearchParams({ ...params, format: "json", formatversion: "2", origin: "*" })}`;
+
+/** A DJ's name from a link to their MixesDB category: "mixesdb.com/w/Category:Luke_Una" -> "Luke Una". */
+export function mixesdbName(text) {
+  const m = /mixesdb\.com\/w\/Category:([^?#/]+)/i.exec(text || "");
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]).replace(/_/g, " ").replace(/\s+/g, " ").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The categories a DJ's sets could be in: their name as written, then in title case ("luke una"). */
+export function mixesdbCategories(name) {
+  const plain = (name || "").trim().replace(/\s+/g, " ");
+  const titled = plain.replace(/(^|[\s-])(\p{Ll})/gu, (_, before, letter) => before + letter.toUpperCase());
+  return [...new Set([plain, titled])].filter(Boolean).map((n) => `Category:${n.replace(/ /g, "_")}`);
+}
+
+/** A set's date from its title, "2026-11-06 - …": noon that day (UTC) in ms, or NaN. */
+export function mixesdbDate(title) {
+  const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?\s/.exec(title || "");
+  return m ? Date.UTC(+m[1], (+m[2] || 1) - 1, +m[3] || 1, 12) : NaN;
+}
+
+/**
+ * The sets worth reading from a category's pages, newest first: [{id, pageid, date, name}]. "VA" pages
+ * (a night's or a station's sets together) are left out, as they don't say who played what, and so are
+ * sets more than two years old. Pure.
+ */
+export function mixesdbSets(members, now, n = SHOWS) {
+  const since = now - MIXESDB_YEARS * 365.25 * 864e5;
+  return (members || [])
+    .map((p) => ({
+      id: `mixesdb:${p.pageid}`, pageid: p.pageid, date: mixesdbDate(p.title),
+      name: (p.title || "").replace(/^\d{4}(?:-\d{2}){0,2}\s+-\s+/, ""),
+    }))
+    .filter((x) => Number.isFinite(x.date) && x.date >= since && x.date <= now + 864e5 && !/^VA\b/.test(x.name))
+    .sort((a, b) => b.date - a.date)
+    .slice(0, n);
+}
+
+/** Wiki markup out of a line: links ("[[Kerri Chandler]]"), bold and italics, tags, comments, templates. */
+function wikiPlain(line) {
+  return line.replace(/<!--.*?-->/g, "").replace(/<\/?[a-z][^>]*>/gi, "").replace(/\{\{[^}]*\}\}/g, "")
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, "$1").replace(/'{2,}/g, "").trim();
+}
+
+/**
+ * A set's tracks from its page's wiki text: the lines under "== Tracklist ==", like
+ * "# [00:00] Grupo Serenata - Sodade [Not On Label]" or "[02] Federal Hill - We Got It Goin On". Pure.
+ */
+export function mixesdbTracks(wikitext) {
+  const lines = String(wikitext || "").split(/\r?\n/);
+  const start = lines.findIndex((l) => /^==\s*Tracklist\s*==\s*$/i.test(l.trim()));
+  if (start < 0) return [];
+  const out = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^==[^=]/.test(line) || /^\[\[Category:/i.test(line)) break; // the next section
+    out.push(wikiPlain(line).replace(/^[#*:;]+\s*/, ""));
+  }
+  return parseTracklist(out.join("\n"));
+}
+
+/** A DJ's latest sets on MixesDB, found by their name: {at, category, shows}. Two requests. */
+async function mixesdbRead(dj, saved, signal) {
+  let category = null;
+  let members = [];
+  for (const cat of saved?.category ? [saved.category] : mixesdbCategories(dj.name)) {
+    const body = await getJson(mixesdbUrl({
+      action: "query", list: "categorymembers", cmtitle: cat, cmnamespace: "0", cmtype: "page", cmlimit: "50", cmdir: "desc",
+    }), signal);
+    members = body?.query?.categorymembers || [];
+    if (members.length) {
+      category = cat;
+      break;
+    }
+  }
+  const sets = mixesdbSets(members, Date.now());
+  const shows = [];
+  if (sets.length) {
+    const body = await getJson(mixesdbUrl({
+      action: "query", prop: "revisions", rvprop: "content", rvslots: "main", pageids: sets.map((x) => x.pageid).join("|"),
+    }), signal);
+    const text = new Map((body?.query?.pages || []).map((p) => [p.pageid, p.revisions?.[0]?.slots?.main?.content || ""]));
+    for (const x of sets) shows.push({ id: x.id, date: x.date, name: x.name, tracks: mixesdbTracks(text.get(x.pageid)), mixesdb: true });
+  }
+  return { at: Date.now(), category, shows };
+}
+
+/** A DJ's MixesDB sets, saved on the phone and read again after 6 hours like their shows. */
+async function mixesdbShows(dj, { signal, fresh = false } = {}) {
+  const k = `${key(dj)}:mixesdb`;
+  const saved = await idb.get(k).catch(() => null);
+  if (saved && !fresh && Date.now() - saved.at < REFRESH_MS) return saved;
+  try {
+    const out = await mixesdbRead(dj, saved, signal);
+    await idb.set(k, out).catch(() => {});
+    return out;
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    const kept = { category: null, shows: [], ...saved, at: Date.now() - REFRESH_MS + 3600e3 }; // try again in an hour
+    await idb.set(k, kept).catch(() => {});
+    return kept;
+  }
 }
 
 async function episodesOf(dj, signal) {
@@ -292,15 +430,23 @@ function pastedShows(dj) {
   return idb.get(`${key(dj)}:pasted`).then((shows) => shows || []).catch(() => []);
 }
 
-async function withPasted(dj, data) {
-  const shows = await pastedShows(dj);
-  return shows.length ? { at: 0, ...data, shows: [...(data?.shows || []), ...shows] } : data;
+/**
+ * A DJ's shows with their MixesDB sets and what you pasted added. A set on the day of one of their shows
+ * is that show (MixesDB lists NTS shows too), so it's left out. mixesdb says what MixesDB had: their
+ * category's name, "" when it has none, missing when it hasn't been checked yet.
+ */
+async function withExtras(dj, data, mx) {
+  const pasted = await pastedShows(dj);
+  const days = new Set((data?.shows || []).map((x) => londonTime(x.date).day));
+  const sets = (mx?.shows || []).filter((x) => !days.has(londonTime(x.date).day));
+  if (!pasted.length && !mx) return data;
+  return { at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...pasted], mixesdb: mx ? mx.category || "" : undefined };
 }
 
-/** Save a pasted tracklist for a DJ, as a show on the day you pasted it. */
-export async function addPasted(dj, tracks, now = Date.now()) {
+/** Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. */
+export async function addPasted(dj, tracks, now = Date.now(), date = now) {
   const shows = await pastedShows(dj);
-  shows.push({ id: `pasted:${now}`, date: now, name: "Pasted tracklist", tracks, pasted: true });
+  shows.push({ id: `pasted:${now}`, date, name: "Pasted tracklist", tracks, pasted: true });
   await idb.set(`${key(dj)}:pasted`, shows);
 }
 
@@ -310,15 +456,15 @@ export function forgetPasted(dj) {
 
 export async function load(dj, opts = {}) {
   const k = key(dj);
-  if (!loading.has(k)) loading.set(k, loadNow(dj, opts).finally(() => loading.delete(k)));
-  let data;
-  try {
-    data = await loading.get(k);
-  } catch (err) {
-    if (err.name === "AbortError") throw err;
-    data = { at: 0, shows: [], error: err.message }; // what you pasted still counts
+  if (!loading.has(k)) {
+    loading.set(k, Promise.allSettled([loadNow(dj, opts), mixesdbShows(dj, opts)]).finally(() => loading.delete(k)));
   }
-  return withPasted(dj, data);
+  const [main, mx] = await loading.get(k);
+  let data;
+  if (main.status === "fulfilled") data = main.value;
+  else if (main.reason?.name === "AbortError") throw main.reason;
+  else data = { at: 0, shows: [], error: main.reason?.message || "Couldn't read it." }; // MixesDB and what you pasted still count
+  return withExtras(dj, data, mx.status === "fulfilled" ? mx.value : null);
 }
 
 async function loadNow(dj, { signal, fresh = false } = {}) {
@@ -352,11 +498,12 @@ async function loadNow(dj, { signal, fresh = false } = {}) {
 
 /** What's saved, without reading anything. */
 export async function saved(dj) {
-  return withPasted(dj, await idb.get(key(dj)).catch(() => null));
+  const [data, mx] = await Promise.all([idb.get(key(dj)).catch(() => null), idb.get(`${key(dj)}:mixesdb`).catch(() => null)]);
+  return withExtras(dj, data, mx);
 }
 
 export function forget(dj) {
-  return Promise.all([idb.del(key(dj)).catch(() => {}), forgetPasted(dj)]);
+  return Promise.all([idb.del(key(dj)).catch(() => {}), idb.del(`${key(dj)}:mixesdb`).catch(() => {}), forgetPasted(dj)]);
 }
 
 /**
