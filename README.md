@@ -77,6 +77,12 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      You follow Macca and Shanti Celeste (NTS), Luke Una (Mixcloud) and Charlie Bones to start with;
      change them in **Settings → DJs you follow**, by pasting a link to an NTS show or a Mixcloud page
      (any doyoutrackid.com link adds Charlie Bones back), or typing a DJ's name.
+     The **DJs** tab has everything they played. Tune between DJs on the dial and flick through their shows
+     like records in a crate: each show's tracks, when in the show each one came (NTS says), the other shows
+     it's been in, and whether one of your shops has the record. The green button plays a track on Spotify
+     (found by its recording's code, ISRC, when NTS gives one, otherwise by name, as its row comes into
+     view); YT means it isn't there. **Play all** plays a show on your Spotify app (Premium), and **Sample**
+     plays 30 seconds of each track. **All tracks** is one list to search and sort.
      **Paste a tracklist** for DJs who only post theirs on Facebook or Instagram, like Luke Una (his
      Mixcloud and Worldwide FM shows have none, and apps can't read Facebook or Instagram posts): copy
      the post, or a SoundCloud description, and paste it under their name in Settings. The app keeps the
@@ -276,6 +282,9 @@ js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
 js/mixlink.js         A mix's posted tracklist from its link: its own page, or MixesDB (tested)
+js/crate.js           Your DJs' shows and songs, laid out for the DJs tab (tested)
+js/djview.js          The DJs tab: the dial, the crate, a show's tracks, songs on Spotify
+css/djs.css           Its styles
 js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
 js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js

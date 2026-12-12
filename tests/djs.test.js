@@ -313,3 +313,33 @@ test("a DJ added by name: their own NTS show, not one that shares a word", () =>
   assert.equal(ntsShowNamed({ results: [show("Panda Bear & Sonic Boom", "/shows/panda-bear-sonic-boom")] }, "Bear Winder"), null);
   assert.equal(ntsShowNamed(null, "Bear Winder"), null);
 });
+
+test("a DJ's shows are read with nothing saved yet, in order, and one that fails is tried again later", async () => {
+  const { load } = await import("../js/djs.js");
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("mixesdb.com")) return new Response(JSON.stringify({ query: { categorymembers: [] } }));
+    if (u.includes("/episodes?")) return new Response(JSON.stringify({ results: ["a", "b", "c"].map((id, i) => ({ episode_alias: id, broadcast: `2026-12-0${5 - i}T13:00:00Z`, name: id })) }));
+    if (u.includes("/episodes/b/")) return new Response("{}", { status: 500 });
+    return new Response(JSON.stringify({ results: [{ artist: "Larry Heard", title: u.split("/episodes/")[1][0], offset: 60 }] }));
+  };
+  try {
+    const data = await load({ source: "nts", slug: "test", name: "Test" });
+    assert.equal(data.error, undefined);
+    assert.deepEqual(data.shows.map((s) => [s.id, s.tracks.length, !!s.failed]), [["a", 1, false], ["b", 0, true], ["c", 1, false]]);
+    assert.deepEqual(data.shows[0].tracks[0], { artist: "Larry Heard", title: "a", at: 60 });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("a MixesDB page of one of their shows isn't a second show, even dated a few days off", async () => {
+  const { sameShow } = await import("../js/djs.js");
+  const tracks = (...titles) => titles.map((title) => ({ artist: "A", title }));
+  const show = { date: Date.parse("2026-01-29T13:00:00Z"), tracks: tracks("1", "2", "3", "4", "5", "6") };
+  assert.equal(sameShow({ date: Date.parse("2026-01-27T12:00:00Z"), tracks: tracks("1", "2", "3", "x", "y") }, show), true);
+  assert.equal(sameShow({ date: Date.parse("2026-01-27T12:00:00Z"), tracks: tracks("1", "2", "v", "w", "x") }, show), false); // a club night that week
+  assert.equal(sameShow({ date: Date.parse("2026-01-29T12:00:00Z"), tracks: tracks("x") }, show), true); // the same day
+  assert.equal(sameShow({ date: Date.parse("2025-06-01T12:00:00Z"), tracks: show.tracks }, show), false);
+});

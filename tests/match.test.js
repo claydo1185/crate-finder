@@ -278,7 +278,7 @@ test("Spotify: the song itself, the right version of it, or a song from the reco
   assert.equal(pickSpotifySong(tracks, { song: "Promised Land", artist: "Joe Smooth" }).id, "3");
   assert.equal(pickSpotifySong(tracks, { song: "Promised Land (Club Mix)", artist: ["Joe Smooth"] }).id, "2");
   assert.deepEqual(pickSpotifySong(tracks, { title: "Promised Land", artist: "Joe Smooth (2)" }),
-    { id: "2", name: "Promised Land - Club Mix", album: "spotify:album:Promised Land" });
+    { id: "2", name: "Promised Land - Club Mix", album: "spotify:album:Promised Land", image: "" });
   assert.equal(pickSpotifySong(tracks, { song: "Promised Land", artist: "Someone Else" }), null); // not a cover
   assert.equal(pickSpotifySong(tracks, { title: "Rejoice", artist: "Joe Smooth" }), null);
   assert.equal(pickSpotifySong([null, { id: "", name: "x" }], { song: "x", artist: "y" }), null);

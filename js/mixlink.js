@@ -119,7 +119,7 @@ async function onMixesdb(link, signal) {
 }
 
 /**
- * A mix's posted tracklist, from whichever has more of it: {id, tracks, date, name, from, seconds}.
+ * A mix's posted tracklist, from whichever has more of it: {id, url, tracks, date, name, from, seconds}.
  * tracks is empty when nobody has posted one (from is then ""). Throws when there's none and a site couldn't be read.
  */
 export async function readMix(link, { signal } = {}) {
@@ -129,7 +129,7 @@ export async function readMix(link, { signal } = {}) {
   const best = b.tracks.length > a.tracks.length ? b : a;
   if (!best.tracks.length && (page.reason || wiki.reason)) throw page.reason || wiki.reason; // it may be on the one that failed
   return {
-    id: `mix:${linkKey(link.url)}`, tracks: best.tracks, date: a.from === "NTS" ? a.date : b.date || a.date, name: a.name || b.name,
+    id: `mix:${linkKey(link.url)}`, url: link.url, tracks: best.tracks, date: a.from === "NTS" ? a.date : b.date || a.date, name: a.name || b.name,
     from: best.tracks.length ? best.from : "", seconds: a.seconds || 0,
   };
 }

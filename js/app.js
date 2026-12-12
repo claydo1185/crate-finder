@@ -16,6 +16,7 @@ import { prefs, idb } from "./store.js";
 import { searchUrl as youtubeSearchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
 import { mixLink, readMix } from "./mixlink.js";
+import { createDjView } from "./djview.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -196,7 +197,7 @@ function getDjIndex() {
 // ---------------------------------------------------------------------------
 // Router
 
-const views = ["map", "results", "shops", "bargains", "settings", "setup"];
+const views = ["map", "results", "shops", "djs", "bargains", "settings", "setup"];
 let route = { name: "map", arg: "" };
 
 const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -268,6 +269,7 @@ async function onRoute() {
   if (route.name === "map") showMap();
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
+  if (route.name === "djs") djView.open(route.arg);
   if (route.name === "bargains") renderBargains();
   if (route.name === "settings") renderAccounts($("#view-settings"), false);
   if (route.name === "setup") renderAccounts($("#view-setup"), true);
@@ -367,7 +369,7 @@ async function renderAccounts(el, setup) {
     ${setup ? html`<button class="primary big wide" data-act="done" type="button" ${ready() ? "" : html`disabled`}>Find a record shop</button>`
       : html`<section class="card-block">
         <h2>DJs you follow</h2>
-        <p class="muted small">Records they played on their latest shows show on a shop's page, under <b>Played by your DJs</b>.
+        <p class="muted small">Everything they played is on the <b>DJs</b> tab, show by show. Records of theirs show on a shop's page too, under <b>Played by your DJs</b>.
           The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB, checked for new shows every 6 hours.
           Type a DJ's name and the app finds their NTS show and MixesDB sets. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
           name, or read the photos of it.</p>
@@ -533,6 +535,7 @@ async function drawDjs(el) {
         <button class="link" type="button" data-act="dj-remove" data-dj="${k}" aria-label="Remove ${dj.name}">Remove</button>
       </div>
       <p class="dj-meta">${dj.source === "pasted" ? "" : `${djs.SOURCE_NAMES[dj.source]} · `}<span data-dj-status>${djStatus(dj, null)}</span></p>
+      ${ready() ? html`<a class="dj-see" href="#/djs/${encodeURIComponent(k)}">See what they played →</a>` : ""}
       <details class="dj-paste">
         <summary>Paste a mix's link or a tracklist</summary>
         <button class="link" type="button" data-act="dj-unpaste" data-dj="${k}" hidden>Forget the pasted tracks</button>
@@ -639,7 +642,7 @@ async function savePaste(e) {
   try {
     const now = Date.now();
     await djs.addPasted(dj, tracks, now, mix?.date || djs.tracklistDate(form.elements.text.value, now) || now,
-      mix ? { id: mix.id, name: mix.name || undefined } : {});
+      mix ? { id: mix.id, name: mix.name || undefined, url: mix.url } : {});
     toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
   } catch (err) {
     toast("Couldn't save them on this phone.");
@@ -1282,6 +1285,7 @@ function setPlaying(key, via) {
   if (route.name === "results" && run) renderResults(run, true);
   if (route.name === "bargains") drawBargains(true);
   if (route.name === "shops") drawSearch();
+  if (route.name === "djs") djView.playing();
 }
 
 function stopPlaying() {
@@ -1291,8 +1295,9 @@ function stopPlaying() {
 }
 
 pv.listen({
-  onStop: (failed) => {
+  onStop: (failed, ended) => {
     if (nowPlaying.via !== "preview") return;
+    if (ended && route.name === "djs" && djView.ended()) return; // sampling a show: the next track follows
     setPlaying("", "");
     if (failed) toast("The preview stopped. Check your connection.");
   },
@@ -1359,7 +1364,8 @@ async function tapCover(key, target) {
       if (nowPlaying.key !== key) return;
       if (!video) {
         setPlaying("", "");
-        toast(deezerError?.message || "No preview on Deezer, and no video on the record's Discogs page.", 6000, youtubeLink(target));
+        toast(deezerError?.message || (target.releaseId || target.listing ? "No preview on Deezer, and no video on the record's Discogs page." : "Deezer has no preview of this one."),
+          6000, youtubeLink(target));
         return;
       }
       setPlaying(key, "preview");
@@ -1462,14 +1468,19 @@ async function playOnSpotify(key, target) {
       toast(`Playing “${song.name}” on Spotify. Tap the cover to pause.`);
     } else open(song); // Spotify isn't running on anything: start it with the song
   } catch (err) {
-    if (err.reason === "PREMIUM_REQUIRED") {
-      prefs.set("spotifyNoPremium", true);
-      toast("Playing full songs from Crate Finder needs Spotify Premium.", 6000, link);
-    } else if (err.needsLogin) {
-      handleError(err);
-    } else {
-      toast(err.status === 403 ? "Reconnect Spotify in Settings to play from here." : err.message || "Couldn't play that.", 6000, link);
-    }
+    spotifyTrouble(err, link);
+  }
+}
+
+/** Say why Spotify didn't play. link: what to open there instead. */
+function spotifyTrouble(err, link = null) {
+  if (err.reason === "PREMIUM_REQUIRED") {
+    prefs.set("spotifyNoPremium", true);
+    toast("Playing full songs from Crate Finder needs Spotify Premium.", 6000, link);
+  } else if (err.needsLogin) {
+    handleError(err);
+  } else {
+    toast(err.status === 403 ? "Reconnect Spotify in Settings to play from here." : err.message || "Couldn't play that.", 6000, link);
   }
 }
 
@@ -3681,6 +3692,53 @@ $("#view-bargains").addEventListener("change", (e) => {
   if (!e.target.matches("[data-format]")) return;
   prefs.set("format", e.target.value);
   refreshBargains();
+});
+
+// ---------------------------------------------------------------------------
+// The DJs tab (djview.js): what your DJs played, show by show
+
+let djFindsCache = { sig: "", finds: new Map() };
+
+/**
+ * The records your DJs played that your shops have, in the format you've chosen, from the shops' saved
+ * stock: record key (see recordKey in match.js) -> [{shop, listing}]. Only sure matches.
+ */
+async function djFinds() {
+  await shops.load();
+  const idx = await getDjIndex();
+  if (!idx) return djFindsCache.finds;
+  const format = currentFormat();
+  const list = linkedShops();
+  const sig = [idx.key, format, ...list.flatMap((s) => shops.linksFor(s).map((u) => `${u}@${dg.savedAt(u.toLowerCase())}`))].join("|");
+  if (djFindsCache.sig === sig) return djFindsCache.finds;
+  const finds = new Map();
+  for (const shop of list) {
+    const invs = await Promise.all(shops.linksFor(shop).map((u) => idb.get(`inv:${u.toLowerCase()}`).catch(() => null)));
+    for (const m of matchInventory(invs.flatMap((inv) => inv?.listings || []), idx.index).records) {
+      if (!m.sure || !inFormat(m.listing.format, format)) continue;
+      if (!finds.has(m.record.key)) finds.set(m.record.key, []);
+      finds.get(m.record.key).push({ shop, listing: m.listing });
+    }
+    await new Promise((ok) => setTimeout(ok)); // keep the screen responsive
+  }
+  djFindsCache = { sig, finds };
+  return finds;
+}
+
+/** A track's record in your shops: its card, or My shops' search when more than one shop has it. */
+function showStock(song, found, target) {
+  if (new Set(found.map((x) => x.shop.key)).size > 1) {
+    search.q = `${song.artist} ${cleanTitle(song.title)}`;
+    go("#/shops");
+    return;
+  }
+  const { shop, listing } = found[0];
+  showListing(listing, { users: [], shopName: shop.name, target }, found.map((x) => x.listing));
+}
+
+const djView = createDjView({
+  el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover,
+  playOnSpotify, spotifyLink, spotifyTrouble, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
 });
 
 // ---------------------------------------------------------------------------

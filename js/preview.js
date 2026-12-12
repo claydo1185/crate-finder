@@ -146,7 +146,7 @@ function element() {
     audio.addEventListener(type, () => {
       if (!ours() || (type === "pause" && audio.currentTime === 0)) return; // not this preview, or it hadn't started
       current = "";
-      listeners.stop(type === "error");
+      listeners.stop(type === "error", audio.ended);
     });
   }
   audio.addEventListener("timeupdate", () => {
@@ -155,7 +155,7 @@ function element() {
   return audio;
 }
 
-/** onStop(failed) when a preview ends or stops by itself; onProgress(0..1) while it plays. */
+/** onStop(failed, ended) when a preview stops by itself (ended: it played to its end); onProgress(0..1) while it plays. */
 export function listen({ onStop, onProgress }) {
   listeners.stop = onStop;
   listeners.progress = onProgress;

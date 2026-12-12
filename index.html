@@ -16,6 +16,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/djs.css">
   <script src="vendor/leaflet/leaflet.js" defer></script>
   <script src="js/app.js" type="module"></script>
 </head>
@@ -36,6 +37,7 @@
 
     <section id="view-results" class="view page" hidden></section>
     <section id="view-shops" class="view page" hidden></section>
+    <section id="view-djs" class="view page djs" hidden></section>
     <section id="view-bargains" class="view page" hidden></section>
     <section id="view-settings" class="view page" hidden></section>
     <section id="view-setup" class="view page" hidden></section>
@@ -49,6 +51,10 @@
     <a href="#/shops" data-tab="shops">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5"/></svg>
       <span>My shops</span>
+    </a>
+    <a href="#/djs" data-tab="djs">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><path d="M4 14h3v6H4zM17 14h3v6h-3z"/></svg>
+      <span>DJs</span>
     </a>
     <a href="#/bargains" data-tab="bargains">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.3V4.5a1 1 0 0 1 1-1h7.8l8.2 8.2a1 1 0 0 1 0 1.4l-7.4 7.4a1 1 0 0 1-1.4 0z"/><circle cx="8.2" cy="8.2" r="1.7"/></svg>

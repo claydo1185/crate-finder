@@ -87,6 +87,12 @@ function words(normText) {
   return normText.split(" ").filter((w) => w.length >= 3 && !["and", "feat", "the"].includes(w));
 }
 
+/** The record a track counts towards in buildIndex: its artists and title, as compared. */
+export function recordKey(t) {
+  const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
+  return `${albumArtists.map(normalize).join("|")}|${titleKey(t.album)}`;
+}
+
 /**
  * Build a lookup from playlist tracks.
  * tracks: [{name, artists: [..], album, albumArtists: [..], albumType, playlist}]
@@ -108,7 +114,7 @@ export function buildIndex(tracks) {
       artists.set(key, a);
     }
     const albumArtists = (t.albumArtists && t.albumArtists.length ? t.albumArtists : t.artists) || [];
-    const rkey = `${albumArtists.map(normalize).join("|")}|${titleKey(t.album)}`;
+    const rkey = recordKey(t);
     let rec = recordsByKey.get(rkey);
     if (!rec) {
       rec = {
@@ -426,7 +432,8 @@ export function pickPreview(results, { song = "", title = "", artist = "" }) {
 
 /**
  * The song to play on Spotify, from its search results (tracks), by the same rules as pickPreview; of
- * several versions, the one named most like the song wanted. Returns {id, name, album: its uri} or null.
+ * several versions, the one named most like the song wanted. Returns {id, name, album: its uri, image: a
+ * small cover} or null.
  */
 export function pickSpotifySong(tracks, want) {
   const rows = (tracks || []).filter((t) => t?.id && t.name && !t.is_local).map((t) => ({
@@ -439,7 +446,7 @@ export function pickSpotifySong(tracks, want) {
   }
   const id = pickPreview(rows, want)?.id;
   const hit = id && rows.find((r) => r.trackId === id).t;
-  return hit ? { id: hit.id, name: hit.name, album: hit.album?.uri || "" } : null;
+  return hit ? { id: hit.id, name: hit.name, album: hit.album?.uri || "", image: hit.album?.images?.slice(-1)[0]?.url || "" } : null;
 }
 
 /**

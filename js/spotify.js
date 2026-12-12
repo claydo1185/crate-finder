@@ -113,14 +113,15 @@ async function accessToken(forceRefresh = false) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function api(pathOrUrl, { method = "GET", body } = {}) {
+/** patient: wait when Spotify asks for a pause (false: throw, for look-ups nobody's waiting for). */
+export async function api(pathOrUrl, { method = "GET", body, patient = true } = {}) {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
   for (let attempt = 0; ; attempt += 1) {
     const headers = { Authorization: `Bearer ${await accessToken(attempt > 0)}` };
     if (body) headers["Content-Type"] = "application/json";
     const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (res.status === 401 && attempt === 0) continue;
-    if (res.status === 429 && attempt < 4) {
+    if (res.status === 429 && patient && attempt < 4) {
       await sleep((Number(res.headers.get("Retry-After")) || 3) * 1000);
       continue;
     }
@@ -133,6 +134,7 @@ export async function api(pathOrUrl, { method = "GET", body } = {}) {
       const err = new Error(body.error?.message || `Spotify error ${res.status}`);
       err.status = res.status;
       err.reason = body.error?.reason || "";
+      err.retryAfter = Number(res.headers.get("Retry-After")) || 0;
       throw err;
     }
     if (res.status === 204 || res.status === 202) return null;
@@ -145,8 +147,16 @@ export async function api(pathOrUrl, { method = "GET", body } = {}) {
  * Play a song on your Spotify app (needs Premium), then the rest of its album when that's given
  * (uris). Returns false when there's no Spotify app open to play on.
  */
-export async function play(uri, albumUri = "") {
-  const body = albumUri ? { context_uri: albumUri, offset: { uri } } : { uris: [uri] };
+export function play(uri, albumUri = "") {
+  return start(albumUri ? { context_uri: albumUri, offset: { uri } } : { uris: [uri] });
+}
+
+/** Play several songs, one after another (Spotify takes up to 100). Returns as play does. */
+export function playAll(uris) {
+  return start({ uris: uris.slice(0, 100) });
+}
+
+async function start(body) {
   try {
     await api("/me/player/play", { method: "PUT", body });
     return true;
@@ -169,11 +179,11 @@ export async function pause() {
  * the record's uri, when it was found by its title). null when Spotify hasn't got it. artist: a name
  * or a list of names.
  */
-export async function findSong({ song = "", title = "", artist = "" }) {
+export async function findSong({ song = "", title = "", artist = "" }, opts = {}) {
   const plain = (text) => text.replace(/[":]/g, " ").trim();
   const by = plain(cleanDiscogsArtist([].concat(artist).filter(Boolean)[0]));
   const look = async (q, want) => {
-    const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`);
+    const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`, opts);
     return pickSpotifySong(body?.tracks?.items, { ...want, artist });
   };
   const named = async (name) => {
@@ -190,6 +200,22 @@ export async function findSong({ song = "", title = "", artist = "" }) {
   return await look(`album:"${record}" artist:"${by}"`, { title })
     || await look(`${record} ${by}`, { title })
     || (sides.length > 1 ? named(sides[0]) : null);
+}
+
+/**
+ * A track a DJ played, on Spotify: {id, name, album, image} or null. isrc is its recording's own code, when
+ * the tracklist gives one: that finds exactly it, however Spotify spells the artist. Throws, without
+ * waiting, when Spotify asks for a pause (err.status 429).
+ */
+export async function findTrack({ isrc = "", song, artist }) {
+  const quick = { patient: false };
+  if (isrc) {
+    const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(`isrc:${isrc}`)}`, quick);
+    const items = (body?.tracks?.items || []).filter(Boolean);
+    const hit = pickSpotifySong(items, { song, artist: items.flatMap((t) => (t.artists || []).map((a) => a.name)) });
+    if (hit) return { ...hit, album: "" };
+  }
+  return findSong({ song, artist }, quick);
 }
 
 export async function me() {

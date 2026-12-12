@@ -8,7 +8,7 @@
 // paste them, or read them from photos (ocr.js): see parseTracklist.
 
 import { prefs, idb } from "./store.js";
-import { artistParts } from "./match.js";
+import { artistParts, normalize } from "./match.js";
 
 /** Followed until you change the list in Settings. */
 export const DEFAULT_DJS = [
@@ -32,6 +32,7 @@ const REFRESH_MS = 6 * 3600e3; // look for new shows after 6 hours
 const RECHECK_EMPTY_MS = 3 * 864e5; // a show's tracklist can go up a few days after it airs
 export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB" };
 const MIXESDB = "https://www.mixesdb.com/w/api.php";
+const DETAILS = 2; // bump when saved shows gain details (2: artwork, genres, when a track was played, its ISRC)
 const MIXESDB_YEARS = 2; // what they play now; an older namesake's sets stay out too (there's a drum & bass Macca)
 
 export function key(dj) {
@@ -156,20 +157,29 @@ export async function lookUp(link, { signal } = {}) {
   }
 }
 
-/** Shows, newest first: [{id, date (ms), name}]. Pure, for NTS's and Mixcloud's answers. */
+/** An object without its empty values, so what isn't known takes no room on the phone. */
+const known = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length)));
+const GENRES = 3; // a show's first few say enough
+
+/** Shows, newest first: [{id, date (ms), name, art, genres}]. Pure, for NTS's and Mixcloud's answers. */
 export function ntsEpisodes(body) {
-  return (body?.results || []).filter((e) => e.episode_alias)
-    .map((e) => ({ id: e.episode_alias, date: Date.parse(e.broadcast) || 0, name: e.name || "" }));
+  return (body?.results || []).filter((e) => e.episode_alias).map((e) => ({
+    id: e.episode_alias, date: Date.parse(e.broadcast) || 0, name: (e.name || "").trim(),
+    ...known({ art: e.media?.picture_medium_large || e.media?.picture_medium, genres: (e.genres || []).map((g) => g.value).filter(Boolean).slice(0, GENRES) }),
+  }));
 }
 export function mixcloudEpisodes(body) {
-  return (body?.data || []).filter((e) => e.key)
-    .map((e) => ({ id: e.key, date: Date.parse(e.created_time) || 0, name: e.name || "" }));
+  return (body?.data || []).filter((e) => e.key).map((e) => ({
+    id: e.key, date: Date.parse(e.created_time) || 0, name: (e.name || "").trim(),
+    ...known({ art: e.pictures?.["640wx640h"] || e.pictures?.large, genres: (e.tags || []).map((t) => t.name).filter(Boolean).slice(0, GENRES) }),
+  }));
 }
 
-/** A show's tracklist: [{artist, title}]. Pure. */
+/** A show's tracklist: [{artist, title}], with how many seconds in it came (at) and its recording's code (isrc) when known. Pure. */
 export function ntsTracks(body) {
-  return (body?.results || []).map((t) => ({ artist: (t.artist || "").trim(), title: (t.title || "").trim() }))
-    .filter((t) => t.artist && t.title);
+  return (body?.results || []).map((t) => ({
+    artist: (t.artist || "").trim(), title: (t.title || "").trim(), ...known({ at: t.offset ?? t.offset_estimate, isrc: t.isrc_id }),
+  })).filter((t) => t.artist && t.title);
 }
 export function mixcloudTracks(body) {
   return (body?.sections || []).map((s) => ({ artist: (s.track?.artist?.name || "").trim(), title: (s.track?.name || "").trim() }))
@@ -444,8 +454,9 @@ async function tracklistOf(dj, ep, signal) {
  * had none yet, and ones that couldn't be read. If it can't be read, what was saved comes back with an error.
  */
 /** Whether a show's saved tracklist is final, so it needn't be read again. */
-function settled(dj, ep, old) {
+function settled(dj, ep, old, details) {
   if (!old || old.failed) return false;
+  if (dj.source === "nts" && details !== DETAILS && old.tracks.length) return false; // saved before NTS's details were kept
   if (dj.source === "trackid") return Date.now() - ep.date > 2 * 864e5; // today's and yesterday's logs can still grow
   return old.tracks.length > 0 || Date.now() - ep.date > RECHECK_EMPTY_MS;
 }
@@ -458,15 +469,27 @@ function pastedShows(dj) {
 }
 
 /**
- * A DJ's shows with their MixesDB sets and what you pasted added. A set on the day of one of their shows
- * (or of a mix you added by its link) is that show (MixesDB lists NTS shows too), so it's left out. mixesdb says what MixesDB had: their
+ * Whether two tracklists are of the same show: on the same day (in London), or within a week and with half
+ * their tracks the same, as MixesDB sometimes dates a show when it was recorded. Pure.
+ */
+export function sameShow(a, b) {
+  if (londonTime(a.date).day === londonTime(b.date).day) return true;
+  if (Math.abs(a.date - b.date) > 7 * 864e5) return false;
+  const names = (x) => new Set(x.tracks.map((t) => `${normalize(t.artist)}|${normalize(t.title)}`));
+  const [mine, theirs] = [names(a), names(b)];
+  const shared = [...mine].filter((k) => theirs.has(k)).length;
+  return shared >= 3 && shared * 2 >= Math.min(mine.size, theirs.size);
+}
+
+/**
+ * A DJ's shows with their MixesDB sets and what you pasted added. A set that's one of their shows (or a mix
+ * you added by its link) is left out: MixesDB lists NTS shows too. mixesdb says what MixesDB had: their
  * category's name, "" when it has none, missing when it hasn't been checked yet.
  */
 async function withExtras(dj, data, mx) {
   const pasted = await pastedShows(dj);
-  const known = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
-  const days = new Set(known.map((x) => londonTime(x.date).day));
-  const sets = (mx?.shows || []).filter((x) => !days.has(londonTime(x.date).day));
+  const theirs = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
+  const sets = (mx?.shows || []).filter((x) => !theirs.some((show) => sameShow(x, show)));
   if (!pasted.length && !mx) return data;
   return { at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...pasted], mixesdb: mx ? mx.category || "" : undefined };
 }
@@ -475,9 +498,9 @@ async function withExtras(dj, data, mx) {
  * Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. One read from
  * a mix's link has the mix's name and an id, so saving the same mix again replaces it.
  */
-export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist" } = {}) {
+export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist", url } = {}) {
   const shows = (await pastedShows(dj)).filter((x) => x.id !== id);
-  shows.push({ id, date, name, tracks, pasted: true });
+  shows.push({ id, date, name, tracks, pasted: true, ...known({ url }) });
   await idb.set(`${key(dj)}:pasted`, shows);
 }
 
@@ -501,24 +524,29 @@ export async function load(dj, opts = {}) {
 async function loadNow(dj, { signal, fresh = false } = {}) {
   const k = key(dj);
   const saved = await idb.get(k).catch(() => null);
-  if (saved && !fresh && Date.now() - saved.at < REFRESH_MS) return saved;
+  if (saved && !fresh && saved.v === DETAILS && Date.now() - saved.at < REFRESH_MS) return saved;
   try {
-    const known = new Map((saved?.shows || []).map((s) => [s.id, s]));
-    const shows = [];
-    for (const ep of await episodesOf(dj, signal)) {
-      const old = known.get(ep.id);
-      if (settled(dj, ep, old)) {
-        shows.push({ ...ep, tracks: old.tracks });
-        continue;
-      }
+    const before = new Map((saved?.shows || []).map((s) => [s.id, s]));
+    const eps = await episodesOf(dj, signal);
+    const shows = new Array(eps.length);
+    const read = async (ep) => {
+      const old = before.get(ep.id);
+      if (settled(dj, ep, old, saved?.v)) return { ...ep, tracks: old.tracks };
       try {
-        shows.push({ ...ep, tracks: await tracklistOf(dj, ep, signal) });
+        return { ...ep, tracks: await tracklistOf(dj, ep, signal) };
       } catch (err) {
         if (err.name === "AbortError") throw err;
-        shows.push({ ...ep, tracks: old?.tracks || [], failed: true }); // tried again next time
+        return { ...ep, tracks: old?.tracks || [], failed: true }; // tried again next time
       }
-    }
-    const out = { at: Date.now(), shows };
+    };
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => { // a few at a time
+      while (next < eps.length) {
+        const i = next++;
+        shows[i] = await read(eps[i]);
+      }
+    }));
+    const out = { v: DETAILS, at: Date.now(), shows };
     await idb.set(k, out).catch(() => {});
     return out;
   } catch (err) {
@@ -544,15 +572,13 @@ export function forget(dj) {
  * the album, so a record of that name counts too. Pure.
  */
 export function tracksOf(dj, data) {
-  const out = [];
-  for (const show of data?.shows || []) {
-    for (const t of show.tracks) {
-      const artists = artistParts(t.artist);
-      out.push({
-        id: null, name: t.title, artists, album: t.album || t.title, albumArtists: artists, albumType: t.album ? "album" : "single",
-        playlist: key(dj), addedAt: show.date, show: show.name,
-      });
-    }
-  }
-  return out;
+  return (data?.shows || []).flatMap((show) => show.tracks.map((t) => ({
+    ...asRecord(t), playlist: key(dj), addedAt: show.date, show: show.name,
+  })));
+}
+
+/** The record a track a DJ played counts as (see tracksOf). */
+export function asRecord(t) {
+  const artists = artistParts(t.artist);
+  return { id: null, name: t.title, artists, album: t.album || t.title, albumArtists: artists, albumType: t.album ? "album" : "single" };
 }
