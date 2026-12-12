@@ -93,6 +93,8 @@ test("player and search addresses", () => {
   assert.equal(url.searchParams.get("playsinline"), "1");
   assert.equal(url.searchParams.get("enablejsapi"), "1");
   assert.equal(url.searchParams.get("origin"), "https://claydo1185.github.io");
+  assert.equal(url.searchParams.get("autoplay"), "1");
+  assert.equal(new URL(embedUrl("PzYrr7K1dvU", "", { autoplay: false })).searchParams.get("autoplay"), "0"); // kept ready, silent
   assert.equal(searchUrl(["Burial", "Kode9"], "Near Dark"), "https://www.youtube.com/results?search_query=Burial%20Near%20Dark");
 });
 

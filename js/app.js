@@ -16,7 +16,7 @@ import {
   couldFlip, moneyOrder, inGBP, flipFloor, FLIP_TARGET, FLIP_TARGETS, SELL_FEES, copyGrade, NO_COVER,
 } from "./price.js";
 import { prefs, idb } from "./store.js";
-import { searchUrl as youtubeSearchUrl } from "./youtube.js";
+import { searchUrl as youtubeSearchUrl, watchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
 import { mixLink, readMix } from "./mixlink.js";
 import { createDjView } from "./djview.js";
@@ -1507,11 +1507,16 @@ function moreVideos() {
  * Find the target's video and play it in the player above the tabs. none(): what to say when there isn't one.
  * Resolves false only when it has none: not when it couldn't be looked for.
  */
-async function playItsVideo(key, target, none) {
+async function playItsVideo(key, target, none, refused = null) {
   const spotify = sp.isSignedIn() && !target.notOnSpotify;
   if (spotify) findOnSpotify(target); // for the player's Spotify button
   const video = await videoFor(target);
   if (nowPlaying.key !== key) return true; // you tapped something else meanwhile
+  if (refused && (!video || video.id === refused.id)) {
+    setPlaying("", "");
+    toast("YouTube only plays that one on its own site.", 7000, { href: watchUrl(refused.id), label: "Open YouTube" });
+    return false;
+  }
   if (!video) {
     setPlaying("", "");
     toast(video === undefined && target.byName ? "Couldn't look for its video just now. Try again in a minute." : none(), 7000, youtubeLink(target));
@@ -1523,6 +1528,13 @@ async function playItsVideo(key, target, none) {
   const onSpotify = spotify ? () => playOnSpotify(key, target) : null;
   const started = await pv.playVideo(video, { artist, onSpotify });
   if (nowPlaying.key !== key) return true;
+  if (started === "refused") { // try the song's next best video
+    await pv.refuseVideo(video.id);
+    if (nowPlaying.key !== key) return true;
+    pv.stop();
+    setPlaying(key, "loading");
+    return playItsVideo(key, target, none, video);
+  }
   const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
   if (!started) toast(`Tap the video to play “${video.title}”${wanted}.`, 5000);
   else if (wanted) toast(`Playing “${video.title}”${wanted}.`, 4000);
@@ -1541,6 +1553,7 @@ async function tapVideo(key, target) {
   }
   if (nowPlaying.via === "spotify") sp.pause().catch(() => {});
   else pv.stop();
+  pv.allowVideo(); // now, while it's still the tap: phones only let a tap start sound
   setPlaying(key, "loading");
   return playItsVideo(key, target, () => `No video found that plays here.${moreVideos()}`);
 }

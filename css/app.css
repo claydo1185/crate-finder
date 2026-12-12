@@ -1183,6 +1183,8 @@ body:has(#sheet:not([hidden])) .toast { bottom: auto; top: calc(66px + var(--saf
 :root { --yt-bar-h: 44px; --yt-frame-h: min(56.25vw, 32vh, 270px); }
 .tabs { order: 2; }
 .yt-dock { order: 1; flex: none; background: #0b0b0b; color: #f3f1ea; border-top: 3px solid #c8f53a; color-scheme: dark; }
+/* Closed, the player stays loaded out of sight, so the next video starts on the tap (display: none would unload it). */
+.yt-dock.parked { position: fixed; z-index: -1; right: 0; bottom: 0; width: 240px; opacity: 0; pointer-events: none; }
 .yt-bar { display: flex; align-items: center; gap: 10px; height: var(--yt-bar-h); padding-left: 12px; }
 .yt-src {
   flex: none;

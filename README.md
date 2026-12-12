@@ -93,7 +93,9 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      view). The red one means it isn't there, and plays its YouTube video in the app: one listed on a Discogs
      release the track's on, or, with a free YouTube key from Google (**Settings → YouTube videos**, 100
      searches a day), one the app finds on YouTube itself, which is many more. Once there turns out to be
-     none, the button fades and searches YouTube instead. **Play all** plays a show on your Spotify app (Premium), and **Sample**
+     none, the button fades and searches YouTube instead. The tab loads YouTube's player ahead, out of sight,
+     because iPhones only let a tap start sound in a player that's already there: so songs start on the first
+     tap. A video its owner only allows on YouTube is skipped for the song's next one. **Play all** plays a show on your Spotify app (Premium), and **Sample**
      plays 30 seconds of each track. **All tracks** is one list to search and sort.
      **Paste a tracklist** for DJs who only post theirs on Facebook or Instagram, like Luke Una (his
      Mixcloud and Worldwide FM shows have none, and apps can't read Facebook or Instagram posts): copy
@@ -252,7 +254,8 @@ as on Discogs.
   into Crate Finder's storage, because Deezer answers browsers only with a script. When Deezer has
   none, the record's videos come from its Discogs release (one request, kept for a month), checked
   with YouTube's oEmbed (dead and unembeddable links are skipped) and played in YouTube's
-  privacy-enhanced player (youtube-nocookie.com). No YouTube script runs in Crate Finder itself.
+  privacy-enhanced player (youtube-nocookie.com), which the DJs tab loads as soon as it shows a song that
+  isn't on Spotify. No YouTube script runs in Crate Finder itself.
 - **Full songs** need Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
   first if the app says so (iPhones put Spotify to sleep in the background).
 - **Webshops don't grade second-hand records.** They can still be bargains, marked **Condition not

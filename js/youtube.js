@@ -111,9 +111,9 @@ export function pickVideo(videos, { song, artist }) {
   return fits.length ? { id: fits[0].v.id, title: fits[0].v.title, duration: 0, exact: true } : null;
 }
 
-/** The player's address: YouTube's privacy-enhanced embed, playing straight away where the phone lets it. */
-export function embedUrl(id, origin = "") {
-  const q = new URLSearchParams({ autoplay: "1", playsinline: "1", rel: "0", enablejsapi: "1" });
+/** The player's address: YouTube's privacy-enhanced embed, playing straight away where the phone lets it, or waiting (autoplay: false). */
+export function embedUrl(id, origin = "", { autoplay = true } = {}) {
+  const q = new URLSearchParams({ autoplay: autoplay ? "1" : "0", playsinline: "1", rel: "0", enablejsapi: "1" });
   if (origin) q.set("origin", origin);
   return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?${q}`;
 }

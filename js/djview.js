@@ -400,6 +400,7 @@ export function createDjView(app) {
     const a = rowEl.querySelector("[data-sp]");
     // On Spotify; else a video to play here, or a search on YouTube once that's found none; "ask": not looked up yet.
     const state = hit ? "yes" : hit !== null ? "ask" : noVideo.has(song.key) ? "search" : "video";
+    if (state === "video") pv.readyPlayer(); // so it starts on the tap
     if (a.dataset.sp !== state) {
       a.dataset.sp = state;
       const youtube = state === "video" || state === "search";

@@ -2,7 +2,7 @@
 // previews, and its in-browser player doesn't work on phones. Apple's search sends iPhones to the
 // Music app instead of answering.) Deezer's search needs no sign-in. When Deezer has none, the
 // record's own YouTube videos from its Discogs page play in a small player above the tabs.
-import { idb } from "./store.js";
+import { idb, prefs } from "./store.js";
 import { pickPreview, normalize, cleanDiscogsArtist } from "./match.js";
 import { releaseVideos, releasesWith } from "./discogs.js";
 import { hasKey, searchVideo } from "./ytsearch.js";
@@ -165,6 +165,7 @@ export function listen({ onStop, onProgress }) {
 /** Call straight from the tap, before waiting for anything. Stops any preview that's playing. */
 export function unlock() {
   closeVideo();
+  allowVideo(); // in case Deezer has none and its video plays instead
   const a = element();
   current = "";
   a.src = silence();
@@ -219,6 +220,14 @@ async function embeddable(id, signal) {
   }
 }
 
+/** YouTube refused to play a video here, whatever oEmbed said (some owners allow only certain sites): don't pick it again for a week. */
+export const refuseVideo = (id) => idb.set(`yt:ok:${id}`, { at: Date.now(), ok: false }).catch(() => {});
+
+async function refused(id) {
+  const hit = await idb.get(`yt:ok:${id}`).catch(() => null);
+  return hit?.ok === false && Date.now() - hit.at < EMBED_KEEP_MS;
+}
+
 /**
  * A YouTube video of the song (song) or the record (title), from the record's Discogs page
  * (releaseId): {id, title, duration, exact} (exact: it's the song itself), or null when the
@@ -247,13 +256,15 @@ const RELEASES_READ = 3; // a song's on many pressings, which mostly list the sa
 export async function findSongVideo({ song, artist, releaseId = null }, { signal } = {}) {
   const names = [].concat(artist).map(cleanDiscogsArtist).filter(Boolean);
   const key = `yt:song:${normalize(`${names[0] || ""} ${song}`)}`;
-  const hit = await idb.get(key).catch(() => null);
+  let hit = await idb.get(key).catch(() => null);
+  if (hit?.video && await refused(hit.video.id)) hit = null;
   if (hit && Date.now() - hit.at < (hit.video ? VIDEO_KEEP_MS : NO_VIDEO_KEEP_MS) && (hit.video || hit.searched || !hasKey())) return hit.video;
   let video = null;
   let searched = false;
   if (hasKey()) {
     try {
       video = await searchVideo({ song, artist: names }, { signal });
+      if (video && await refused(video.id)) video = null;
       searched = true;
     } catch (err) {
       if (err.name === "AbortError") throw err; // otherwise Discogs may still have it
@@ -273,33 +284,112 @@ export async function findSongVideo({ song, artist, releaseId = null }, { signal
   return video;
 }
 
-let dock = null; // {el, frame, started, onMessage}
+// One player for every video, kept loaded (out of sight when it's closed). iPhones only let a tap start
+// sound, and only in a player that's already there: one made by the tap never starts by itself. So the DJs
+// tab loads it ahead (readyPlayer), the tap gives it leave to play (allowVideo), and the song's video can
+// then follow a few seconds later, once it's been found.
+const PARKED_VIDEO = "PzYrr7K1dvU"; // what the player has loaded, silent, until you've played something
+const START_MS = 5000;
+let dock = null; // {el, bar, frame, ready, allowed, open, id, began, state, onStart}
 
-/** Close the YouTube player, if it's open. byYou: closed from the player itself, so the app is told. */
-function closeVideo(byYou = false) {
-  if (!dock) return;
-  removeEventListener("message", dock.onMessage);
-  dock.el.remove();
-  dock = null;
-  document.body.classList.remove("yt-open");
-  if (byYou) listeners.stop(false);
+const tell = (func, ...args) => dock.frame.contentWindow?.postMessage(
+  JSON.stringify({ event: "command", func, args, id: 1, channel: "widget" }), YT_ORIGIN);
+
+/** Put a video's player in the frame, then ask it to say what it's doing (its state, and how far it's got), as YouTube's own script does. */
+function loadPlayer(id, options) {
+  const me = dock;
+  me.ready = false;
+  me.loaded = false;
+  me.allowed = false;
+  me.frame.src = embedUrl(id, location.origin, options);
+  clearInterval(me.asking);
+  let asks = 0;
+  me.asking = setInterval(() => {
+    if (me.ready || ++asks > 80) clearInterval(me.asking);
+    else if (me.loaded) me.frame.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YT_ORIGIN);
+  }, 250);
 }
 
-/**
- * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
- * on it, and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
- * Spotify app doesn't). Resolves true once it's playing, or false after a few seconds if it hasn't started: iPhones
- * only let a tap on the video itself start it, since the tap on the cover was spent searching.
- */
-export function playVideo(video, what = {}) {
-  closeVideo();
-  stop();
+function onPlayerMessage(e) {
+  if (e.origin !== YT_ORIGIN || e.source !== dock?.frame.contentWindow) return;
+  let msg;
+  try { msg = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+  if (!msg?.event) return;
+  if (!dock.ready) {
+    dock.ready = true; // it's answering, so it takes commands
+    tell("addEventListener", "onError");
+  }
+  if (!dock.open) return;
+  const info = msg.info;
+  const about = info?.videoData;
+  if (msg.event === "onError" ? [100, 101, 150].includes(info) : about?.errorCode === "auth" && about.video_id === dock.id) {
+    dock.onStart("refused");
+    return;
+  }
+  const state = msg.event === "onStateChange" ? info : info?.playerState;
+  if (typeof state === "number") dock.state = state;
+  if (state === 1) { // playing
+    dock.began = true;
+    dock.allowed = true;
+    dock.onStart(true);
+  }
+  if (state === 0 && dock.began) { closeVideo(true); return; } // it ended
+  if (dock.began && info?.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration));
+}
+
+function makeDock() {
   const el = document.createElement("div");
-  el.className = "yt-dock";
+  el.className = "yt-dock parked";
+  el.inert = true;
   el.setAttribute("role", "region");
   el.setAttribute("aria-label", "YouTube player");
   const bar = document.createElement("div");
   bar.className = "yt-bar";
+  const box = document.createElement("div");
+  box.className = "yt-frame";
+  const frame = document.createElement("iframe");
+  frame.title = "YouTube";
+  frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+  frame.allowFullscreen = true;
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  box.append(frame);
+  el.append(bar, box);
+  dock = { el, bar, frame, ready: false, loaded: false, allowed: false, open: false, began: false, state: -1, onStart: () => {}, asking: 0 };
+  frame.addEventListener("load", () => { dock.loaded = true; });
+  addEventListener("message", onPlayerMessage);
+}
+
+/** Load the player ahead of a tap, so the first video starts with it. Cheap to call again. */
+export function readyPlayer() {
+  if (dock || navigator.onLine === false) return;
+  makeDock();
+  loadPlayer(prefs.get("ytLast") || PARKED_VIDEO, { autoplay: false });
+  document.body.append(dock.el);
+}
+
+/** Call straight from a tap that may play a video: a play and a pause, too quick to hear, after which it may start by itself. */
+export function allowVideo() {
+  if (!dock?.ready || dock.allowed || dock.open) return;
+  tell("playVideo");
+  tell("pauseVideo");
+  dock.allowed = true;
+}
+
+/** Close the YouTube player, if it's open. byYou: closed from the player itself, so the app is told. */
+function closeVideo(byYou = false) {
+  if (!dock?.open) return;
+  dock.open = false;
+  dock.el.classList.add("parked");
+  dock.el.inert = true;
+  document.body.classList.remove("yt-open");
+  if (dock.ready) tell("stopVideo");
+  else loadPlayer(prefs.get("ytLast") || PARKED_VIDEO, { autoplay: false }); // it hadn't loaded: don't let it start later
+  dock.onStart(false);
+  if (byYou) listeners.stop(false);
+}
+
+/** The player's bar: what's playing, and its buttons. */
+function drawBar(video, what) {
   const src = document.createElement("span");
   src.className = "yt-src";
   src.textContent = "YouTube";
@@ -333,44 +423,38 @@ export function playVideo(video, what = {}) {
     sp.addEventListener("click", what.onSpotify);
     keep.push(sp);
   }
-  bar.append(src, label, ...keep, open, close);
-  const box = document.createElement("div");
-  box.className = "yt-frame";
-  const frame = document.createElement("iframe");
-  frame.title = `${video.title || what.name || "Video"} on YouTube`;
-  frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
-  frame.allowFullscreen = true;
-  frame.referrerPolicy = "strict-origin-when-cross-origin";
-  frame.src = embedUrl(video.id, location.origin);
-  box.append(frame);
-  el.append(bar, box);
+  dock.bar.replaceChildren(src, label, ...keep, open, close);
+  dock.frame.title = `${video.title || what.name || "Video"} on YouTube`;
+}
 
-  let resolveStart;
-  const started = new Promise((r) => { resolveStart = r; });
-  const me = {
-    el, frame,
-    onMessage(e) {
-      if (dock !== me || e.origin !== YT_ORIGIN || e.source !== frame.contentWindow) return;
-      let msg;
-      try { msg = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
-      const info = msg?.info;
-      const state = msg?.event === "onStateChange" ? info : info?.playerState;
-      if (state === 1 || state === 3) resolveStart(true); // playing, or loading to play
-      if (state === 0) { closeVideo(true); return; } // it ended
-      if (info && info.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration));
-    },
-  };
-  dock = me;
-  addEventListener("message", me.onMessage);
-  // Ask the player to say what it's doing (its state, and how far it's got), as YouTube's own script does.
-  frame.addEventListener("load", () => {
-    frame.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YT_ORIGIN);
-  });
-  document.body.append(el);
+/**
+ * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
+ * on it, and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
+ * Spotify app doesn't). Resolves true once it's playing, or false if it won't start by itself: then a tap
+ * on the video starts it (iPhones, when the player wasn't loaded yet at the tap). "refused" when YouTube
+ * won't play it on other sites.
+ */
+export function playVideo(video, what = {}) {
+  stop();
+  if (!dock) makeDock();
+  const me = dock;
+  drawBar(video, what);
+  me.open = true;
+  me.id = video.id;
+  me.began = false;
+  me.state = -1;
+  me.el.classList.remove("parked");
+  me.el.inert = false;
+  const started = new Promise((r) => { me.onStart = r; });
+  if (me.ready) tell("loadVideoById", video.id);
+  else loadPlayer(video.id);
+  if (!me.el.isConnected) document.body.append(me.el);
   document.body.classList.add("yt-open");
-  setTimeout(() => resolveStart(false), 3500);
+  const { onStart } = me;
+  started.then((how) => { if (how === true) prefs.set("ytLast", video.id); });
+  setTimeout(() => onStart(me.state === 3), START_MS); // 3: still loading, so it will start
   return started;
 }
 
 /** Whether the YouTube player is open. */
-export const videoOpen = () => Boolean(dock);
+export const videoOpen = () => Boolean(dock?.open);
