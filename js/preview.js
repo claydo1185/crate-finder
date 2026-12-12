@@ -248,7 +248,8 @@ function closeVideo(byYou = false) {
 
 /**
  * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
- * on it. Resolves true once it's playing, or false after a few seconds if it hasn't started: iPhones
+ * on it, and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
+ * Spotify app doesn't). Resolves true once it's playing, or false after a few seconds if it hasn't started: iPhones
  * only let a tap on the video itself start it, since the tap on the cover was spent searching.
  */
 export function playVideo(video, what = {}) {
@@ -283,7 +284,17 @@ export function playVideo(video, what = {}) {
   close.textContent = "×";
   close.setAttribute("aria-label", "Close the video");
   close.addEventListener("click", () => closeVideo(true));
-  bar.append(src, label, open, close);
+  const keep = [];
+  if (what.onSpotify) {
+    const sp = document.createElement("button");
+    sp.type = "button";
+    sp.className = "yt-spotify";
+    sp.textContent = "Spotify";
+    sp.setAttribute("aria-label", "Play the full song on Spotify, which keeps playing when your phone locks");
+    sp.addEventListener("click", what.onSpotify);
+    keep.push(sp);
+  }
+  bar.append(src, label, ...keep, open, close);
   const box = document.createElement("div");
   box.className = "yt-frame";
   const frame = document.createElement("iframe");

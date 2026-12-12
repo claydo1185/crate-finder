@@ -45,7 +45,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
    - **Not on Deezer? It plays from YouTube.** Discogs keeps YouTube links on most records' pages,
      usually one per track, so the app plays that very track (or another from the record) in a small
      player above the tabs. On an iPhone, tap the video to start it. Tap the cover or × to stop. If the
-     record's page has no video, the message offers a YouTube search instead.
+     record's page has no video, the message offers a YouTube search instead. YouTube stops when the
+     phone locks or you leave the app (iPhones and YouTube both block it in web apps), so the player has
+     a **Spotify** button: it plays the full song on your Spotify app, which keeps going.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
      Spotify in Settings once, it opens the song in Spotify instead.

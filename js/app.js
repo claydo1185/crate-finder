@@ -34,9 +34,11 @@ const num = (n) => (n ?? 0).toLocaleString();
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 // Know when your finger is on the screen or it's still scrolling, so lists that are filling in
-// don't move under it (see renderResults and drawMyShops).
-const touch = { down: false, scrolledAt: 0 };
-const busy = () => touch.down || Date.now() - touch.scrolledAt < 700;
+// don't move under it (see renderResults and drawMyShops). A tap's click comes just after the finger
+// lifts, so lists wait a moment longer: a row redrawn in between would swallow the tap.
+const LIFT_MS = 500;
+const touch = { down: false, upAt: 0, scrolledAt: 0 };
+const busy = () => touch.down || Date.now() - touch.upAt < LIFT_MS || Date.now() - touch.scrolledAt < 700;
 document.addEventListener("pointerdown", (e) => {
   touch.down = true;
   if (run && e.target.closest?.("#view-results .chips")) run.chipsHeld = true;
@@ -45,8 +47,12 @@ for (const type of ["pointerup", "pointercancel"]) {
   window.addEventListener(type, () => {
     if (!touch.down) return;
     touch.down = false;
-    if (run) scheduleRender(run);
-    if (route.name === "shops") drawMyShops();
+    touch.upAt = Date.now();
+    setTimeout(() => { // what waited, once the tap has landed
+      if (busy()) return; // touched again: drawn when that finger lifts
+      if (run) scheduleRender(run);
+      if (route.name === "shops") drawMyShops();
+    }, LIFT_MS + 20);
   }, { passive: true });
 }
 document.addEventListener("scroll", (e) => {
@@ -1272,11 +1278,24 @@ async function tapCover(key, target) {
       }
       setPlaying(key, "preview");
       const artist = [].concat(target.songArtists?.length ? target.songArtists : target.artist).filter(Boolean)[0] || "";
-      const started = await pv.playVideo(video, { artist });
+      // YouTube stops when the phone locks or you leave the app; the Spotify app keeps going.
+      const onSpotify = sp.isSignedIn() ? () => {
+        const opensApp = !sp.canPlay() || prefs.get("spotifyNoPremium"); // no Premium: the Spotify app plays it
+        playOnSpotify(key, target);
+        if (opensApp) {
+          pv.stop();
+          setPlaying("", "");
+        }
+      } : null;
+      const started = await pv.playVideo(video, { artist, onSpotify });
       if (nowPlaying.key !== key) return;
       const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
       if (!started) toast(`Tap the video to play “${video.title}”${wanted}.`, 5000);
       else if (wanted) toast(`Playing “${video.title}”${wanted}.`, 4000);
+      else if (onSpotify && !prefs.get("ytLockTip")) {
+        prefs.set("ytLockTip", true);
+        toast("YouTube stops when your phone locks. To keep listening, tap Spotify on the player.", 6000);
+      }
       return;
     }
     await pv.play(found.url);
@@ -2023,6 +2042,7 @@ let shopDjIdx = null; // what your DJs played, for counting
 let shopIdxError = "";
 let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
 let shopsDrawn = { head: "", list: "" };
+let shopsOrder = []; // the order the list was last drawn in: kept while counts come in, so rows don't move
 
 function linkedShops() {
   return shops.list().filter((s) => shops.isLinked(s));
@@ -2114,6 +2134,7 @@ async function countShop(shop) {
 async function renderShops() {
   await shops.load();
   shopsDrawn = { head: "", list: "" };
+  shopsOrder = [];
   shopCheckSummary = "";
   render($("#view-shops"), html`
     <header class="page-head"><h1>My shops</h1>
@@ -2164,12 +2185,18 @@ function drawMyShops(force = false) {
   const dist = (s) => (here && shops.onMap(s) ? shops.distanceM(here, s) : 0);
   const count = (s) => shopCounts.get(s.key)?.records ?? -1;
   const order = (a, b) => (sortBy === "records" ? count(b) - count(a) : 0) || dist(a) - dist(b) || a.name.localeCompare(b.name);
-  // Shops you can walk into, then online shops (Discogs sellers with records from your wantlist).
-  const walkIn = linkedShops().filter(shops.onMap).sort(order);
-  const online = linkedShops().filter((s) => !shops.onMap(s))
-    .sort((a, b) => count(b) - count(a) || b.wants - a.wants || a.name.localeCompare(b.name));
+  // Shops you can walk into, then online shops (Discogs sellers with records from your wantlist). While
+  // counts are coming in, shops stay where they were drawn (new ones go at the end), so the one you're
+  // about to tap doesn't move; they're put in order once it's done, or when you pick an order.
+  const was = new Map(shopsOrder.map((k, i) => [k, i]));
+  const keep = (shopsUpdating || shopCheck) && !force && was.size;
+  const settle = (sorted) => (keep ? sorted.map((x, i) => [x, was.get(x.key) ?? shopsOrder.length + i]).sort((a, b) => a[1] - b[1]).map(([x]) => x) : sorted);
+  const walkIn = settle(linkedShops().filter(shops.onMap).sort(order));
+  const online = settle(linkedShops().filter((s) => !shops.onMap(s))
+    .sort((a, b) => count(b) - count(a) || b.wants - a.wants || a.name.localeCompare(b.name)));
   const list = [...walkIn, ...online];
-  const best = sortBy === "records" && count(walkIn[0] || {}) > 0 ? walkIn[0].key : null;
+  const top = walkIn.reduce((m, x) => (count(x) > count(m || {}) ? x : m), null);
+  const best = sortBy === "records" && top && count(top) > 0 ? top.key : null;
 
   const c = shopCheck;
   const head = html`
@@ -2218,19 +2245,53 @@ function drawMyShops(force = false) {
           : html`<span class="go">Check ›</span>`}
       </a></li>`;
   };
-  const rows = html`${list.length ? html`${news}${walkIn.map(row)}${online.length ? html`<li class="group">
+  const items = list.length ? [
+    ...(fresh.length ? [["news", news]] : []),
+    ...walkIn.map((s) => [s.key, row(s)]),
+    ...(online.length ? [["online", html`<li class="group">
       <h2>Online shops <span class="count">${online.length}</span></h2>
       <p class="muted small">Discogs sellers with the most records from your wantlist, most first (counted in December 2026).
-        You can't walk in, so they aren't in “Check all shops” or the Bargains hunt near you: tap one to check it.</p></li>${online.map(row)}` : ""}`
-    : html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`}`;
-  const listSig = fmt(rows);
+        You can't walk in, so they aren't in “Check all shops” or the Bargains hunt near you: tap one to check it.</p></li>`],
+    ...online.map((s) => [s.key, row(s)])] : []),
+  ] : [["empty", html`<p class="empty">No shops yet. Tap a shop on the <a href="#/map">map</a> to link it.</p>`]];
+  const listSig = items.map(([k, h]) => `${k}\n${fmt(h)}`).join("\n");
   if (listSig !== shopsDrawn.list) {
     if (!force && busy()) {
       shopsRetry ||= setTimeout(() => { shopsRetry = 0; drawMyShops(); }, 750);
       return;
     }
-    $("#shops-list", el).innerHTML = shopsDrawn.list = listSig;
+    patchRows($("#shops-list", el), items);
+    shopsDrawn.list = listSig;
   }
+  shopsOrder = list.map((x) => x.key);
+}
+
+/**
+ * Update a list in place: [key, html] items, in order. A row that hasn't changed is left alone (a row
+ * being tapped isn't swapped for a copy); one that has is replaced; rows that went are removed.
+ */
+const rowHtml = new WeakMap();
+function patchRows(box, items) {
+  const old = new Map([...box.children].map((c) => [c.dataset.key, c]));
+  let prev = null;
+  for (const [key, h] of items) {
+    const markup = fmt(h);
+    let c = old.get(key);
+    old.delete(key);
+    if (!c || rowHtml.get(c) !== markup) {
+      const t = document.createElement("template");
+      t.innerHTML = markup;
+      const made = t.content.firstElementChild;
+      made.dataset.key = key;
+      rowHtml.set(made, markup);
+      if (c) c.replaceWith(made);
+      c = made;
+    }
+    const at = prev ? prev.nextElementSibling : box.firstElementChild;
+    if (c !== at) box.insertBefore(c, at);
+    prev = c;
+  }
+  for (const c of old.values()) c.remove();
 }
 
 const shopCheckFailed = new Map(); // shop key -> why its stock couldn't be read
