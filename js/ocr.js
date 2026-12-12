@@ -124,6 +124,29 @@ async function startReader() {
 }
 
 /**
+ * Everything written on a record's label, spine or sleeve: [{text, conf, size}], size its height in the
+ * picture. canvas: the photo. Words go anywhere on a label, in any ink, so it's read as scattered text.
+ */
+export async function readLabel(canvas, { onLoad, onRead } = {}) {
+  progress = (m) => { if (/^loading/.test(m.status) && onLoad) onLoad(m.progress || 0); };
+  const reader = await startReader();
+  try {
+    onRead?.();
+    await reader.setParameters({ tessedit_pageseg_mode: "11" });
+    const { data } = await reader.recognize(canvas, {}, { blocks: true, text: false });
+    const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+    return lines.map((l) => {
+      const words = l.words.filter((w) => w.confidence >= 30);
+      const chars = words.reduce((n, w) => n + w.text.length, 0);
+      return { text: words.map((w) => w.text).join(" "), conf: chars ? words.reduce((n, w) => n + w.confidence * w.text.length, 0) / chars : 0, size: l.bbox.y1 - l.bbox.y0 };
+    }).filter((l) => l.text.trim());
+  } finally {
+    progress = null;
+    await reader.terminate().catch(() => {});
+  }
+}
+
+/**
  * The typed lines in photos of a tracklist, as text for the paste box. onStep(i, n) says which photo
  * it's on; onLoad(fraction) how far loading the reader has got (about 6 MB, the first time).
  */

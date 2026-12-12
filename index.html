@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/djs.css">
   <link rel="stylesheet" href="css/welcome.css">
+  <link rel="stylesheet" href="css/scan.css">
   <script src="vendor/leaflet/leaflet.js" defer></script>
   <script src="js/app.js" type="module"></script>
 </head>
@@ -30,6 +31,7 @@
         <div id="map-status" class="pill" hidden></div>
       </div>
       <div id="here-banner" class="here" hidden></div>
+      <a class="fab scan-go" href="#/scan"><span>Scan</span></a>
       <button id="locate" class="fab" type="button" aria-label="Show where I am">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" fill="none"/></svg>
       </button>
@@ -42,6 +44,7 @@
     <section id="view-bargains" class="view page" hidden></section>
     <section id="view-settings" class="view page" hidden></section>
     <section id="view-setup" class="view page" hidden></section>
+    <section id="view-scan" class="view page" hidden></section>
   </main>
 
   <nav id="tabs" class="tabs" hidden>

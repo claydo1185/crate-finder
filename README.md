@@ -95,7 +95,11 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      view). The red one means it isn't there, and plays its YouTube video in the app: one listed on a Discogs
      release the track's on, or, with a free YouTube key from Google (**Settings → YouTube videos**, 100
      searches a day), one the app finds on YouTube itself, which is many more. Once there turns out to be
-     none, the button fades and searches YouTube instead. The tab loads YouTube's player ahead, out of sight,
+     none, the button fades and searches YouTube instead. **+** puts the song in one of your Spotify playlists.
+     The first time, you pick which (or make a new one); after that one tap adds to the same playlist, and
+     **Change** in the message moves it to another. A tick means it's already in one of your playlists: tap
+     it to see which. The app only takes out songs it put in itself. Spotify asks you once to let Crate
+     Finder change your playlists. The tab loads YouTube's player ahead, out of sight,
      because iPhones only let a tap start sound in a player that's already there: so songs start on the first
      tap. A video its owner only allows on YouTube is skipped for the song's next one. **Play all** plays a show on your Spotify app (Premium). **Non-stop** plays
      its songs in full from YouTube, one after another, carrying on while you use the rest of the app; the player
@@ -225,6 +229,21 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
 A shop's stock is saved on your phone for a week, so the second visit is instant. After 6 hours, the app
 only fetches what's been listed since your last visit.
 
+**Scan a record.** In a shop, tap **Scan** on the map (or the barcode button in My shops) and hold the
+record's barcode in the frame. The app finds it on Discogs and gives a verdict: **One of yours** (a song on
+your playlists is on it, or your DJs played it), **You want this** (it's on your wantlist), **You've got it**
+(it's in your Discogs collection), and so on. Type the price on the sticker and its condition and the verdict
+weighs that too: **Buy it**, **Too dear**, or **Buy to sell** when you'd make money selling it on Discogs.
+On a slow connection it answers after 8 seconds with what it knows, says what it hasn't checked yet, and
+updates when the rest comes in.
+Below are which songs, which DJs, what the cheapest copy on Discogs costs and how many people want it. Tap
+the cover to hear it, or **Not this one?** for other pressings. **Your pile** keeps the last 40.
+Older records have no barcode: type the catalogue number or the name, or **Photograph the label** and
+the app reads the number off it. Printed labels work best; handwritten and very ornate ones often won't read.
+iPhones don't give web apps a barcode reader, so the app has its own (`js/barcode.js`). A barcode it can't
+read for sure is left alone rather than guessed. Scanning needs your Discogs key, and works best with Spotify
+connected.
+
 **Shops' own webshops.** Some shops sell online through their own webshop rather than Discogs. If it
 runs on [Common Ground](https://common-ground.io), a webshop platform for record shops (its pages say so
 at the bottom), the app reads it like a Discogs shop: playlist matching, price checks and bargains all
@@ -283,7 +302,10 @@ title are sent to Deezer's search to find the preview; if Deezer has none, YouTu
 record's videos still play, and plays one in its privacy-enhanced player. Your DJs' shows are read from NTS, Mixcloud and
 Do!! You!!!'s track ID log, which see only which shows or days are asked for. A shop's webshop is read straight from the
 webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
-which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking. Map tiles
+which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking.
+When you scan a record, the camera's pictures and label photos are read on your phone and never sent anywhere:
+only the barcode or catalogue number goes to Discogs. To say what you own and want, the app reads your Discogs
+collection and wantlist. Songs are added to a Spotify playlist only when you tap **+**. Map tiles
 and shop locations come from OpenStreetMap.
 
 ## For developers
@@ -299,7 +321,13 @@ js/match.js           matching Discogs listings to playlist songs and your wantl
 js/price.js           "is this a good price?", bargains, must-buys and resale profit (pure, tested)
 js/discogs.js         Discogs API and webshops: stock, users, rate limiting
 js/commonground.js    reading Common Ground webshop pages (pure, tested)
-js/spotify.js         Spotify sign-in (PKCE) and playlists
+js/spotify.js         Spotify sign-in (PKCE) and playlists, and adding songs to them
+js/playlists.js       the + on a DJ's song: which playlist, what's already in one, changing your mind (partly tested)
+js/barcode.js         reading a record's barcode from a camera picture (pure, tested)
+js/scan.js            what a scanned record means to you: the verdict and its reasons (pure, tested)
+js/scanview.js        The Scan screen: camera, label photos, the verdict, your pile
+css/scan.css          its styles
+js/ocr.js             reading tracklists and record labels in photos, with Tesseract
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
 js/pocket.js          pocket mode: a dark screen that stays on while a YouTube song plays
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)

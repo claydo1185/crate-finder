@@ -3,8 +3,8 @@ import { idb, prefs } from "./store.js";
 import { cleanDiscogsArtist, cleanTitle, pickSpotifySong } from "./match.js";
 
 export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
-// Reading your playlists, and playing a record's song on your Spotify app when you tap its cover.
-const SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state";
+// Reading your playlists, playing a record's song on your Spotify app, and adding a song to a playlist when you tap +.
+const SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state playlist-modify-private playlist-modify-public";
 const API = "https://api.spotify.com/v1";
 const TRACKS_VERSION = 3; // bump when saved playlist tracks gain fields (2: addedAt, 3: id, albumId)
 
@@ -51,10 +51,13 @@ function saveToken(body) {
   });
 }
 
+const allowed = (scope) => (prefs.get("spotifyToken")?.scope || "").split(" ").includes(scope);
+
 /** Whether you've let Crate Finder play songs on your Spotify app (sign-ins before this feature didn't). */
-export function canPlay() {
-  return (prefs.get("spotifyToken")?.scope || "").split(" ").includes("user-modify-playback-state");
-}
+export const canPlay = () => allowed("user-modify-playback-state");
+
+/** Whether you've let it add songs to your playlists (sign-ins before December 2026 didn't). */
+export const canAdd = () => allowed("playlist-modify-private") && allowed("playlist-modify-public");
 
 async function tokenRequest(form) {
   const res = await fetch("https://accounts.spotify.com/api/token", {
@@ -248,6 +251,34 @@ export async function playlists() {
     image: (p.images || []).slice(-1)[0]?.url || "",
   }));
   prefs.set("playlists", { at: Date.now(), list });
+  return list;
+}
+
+/** A playlist changed: keep what's saved in step, and have the list read again next time, so its songs are too. */
+function changed(id, by) {
+  const saved = prefs.get("playlists");
+  if (!saved) return;
+  prefs.set("playlists", { at: 0, list: saved.list.map((p) => (p.id === id ? { ...p, total: Math.max(0, p.total + by) } : p)) });
+}
+
+const trackUri = (id) => `spotify:track:${id}`;
+
+/** Put a song at the end of one of your playlists. */
+export async function addToPlaylist(id, trackId) {
+  await api(`/playlists/${encodeURIComponent(id)}/items`, { method: "POST", body: { uris: [trackUri(trackId)] } });
+  changed(id, 1);
+}
+
+export async function removeFromPlaylist(id, trackId) {
+  await api(`/playlists/${encodeURIComponent(id)}/items`, { method: "DELETE", body: { items: [{ uri: trackUri(trackId) }] } });
+  changed(id, -1);
+}
+
+/** A new private playlist of yours, as playlists() lists them. */
+export async function createPlaylist(name) {
+  const p = await api("/me/playlists", { method: "POST", body: { name, public: false, description: "Found with Crate Finder" } });
+  const list = { id: p.id, name: p.name || name, total: 0, snapshot: p.snapshot_id, readable: true, image: "" };
+  prefs.set("playlists", { at: 0, list: [list, ...(cachedPlaylists() || [])] });
   return list;
 }
 

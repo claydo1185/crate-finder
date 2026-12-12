@@ -93,6 +93,7 @@ export function createDjView(app) {
     }
     readShows();
     lookInShops();
+    app.adder.load();
   }
 
   /** Read what's new from every DJ, drawing it as it comes. */
@@ -383,7 +384,8 @@ export function createDjView(app) {
       <div class="what"><b class="t">${song.title}</b><span class="a">${song.artist}</span>
         <div class="m">${at ? html`<span>${at}</span>` : ""}${others.length ? html`${inShow ? html`<span>Also</span>` : ""}${
           !inShow && others.length > 1 ? html`<b class="times">Played ${others.length} times</b>` : ""}${from(song, others, only, !inShow)}` : ""}</div></div>
-      <a class="sp" target="_blank" rel="noopener" data-sp></a>
+      <div class="ways"><button class="add" type="button" data-act="add" hidden></button>
+        <a class="sp" target="_blank" rel="noopener" data-sp></a></div>
     </li>`;
   }
 
@@ -410,6 +412,18 @@ export function createDjView(app) {
       a.setAttribute("aria-label", { yes: `Play ${song.title} on Spotify`, ask: `Search Spotify for ${song.title}`,
         video: `Play ${song.title}'s YouTube video here`, search: `Search YouTube for ${song.title}` }[state]);
       render(a, raw(youtube ? YOUTUBE_ICON : SPOTIFY_ICON));
+    }
+    const plus = rowEl.querySelector(".add");
+    plus.hidden = !hit || !sp.isSignedIn();
+    if (!plus.hidden) {
+      const { has, to } = app.adder.state(addable(song));
+      const now = has ? "in" : "add";
+      if (plus.dataset.add !== now) {
+        if (plus.dataset.add === "add") plus.classList.add("done"); // it's just gone in
+        plus.dataset.add = now;
+        render(plus, raw(app.adder.icon(has)));
+      }
+      plus.setAttribute("aria-label", has ? `${song.title} is in your playlists` : `Add ${song.title} to ${to || "a playlist"}`);
     }
     const here = inShops(song);
     let tag = rowEl.querySelector(".stock");
@@ -568,6 +582,13 @@ export function createDjView(app) {
     return { song: song.title, songArtists: credits(song.artist), title: "", artist: song.artist, listing: inShops(song)[0]?.listing,
       byName: true, notOnSpotify: hit === null, ...(hit ? { id: hit.id, name: hit.name } : {}) };
   }
+
+  /** A song found on Spotify, as the "+" button takes it. */
+  function addable(song) {
+    const hit = found.get(song.key);
+    return { id: hit.id, name: hit.name, artists: credits(song.artist), title: song.title, artist: song.artist };
+  }
+  app.adder.onChange(() => { for (const r of el.querySelectorAll("[data-song]")) decorate(r); });
 
   const canPlayShows = () => sp.isSignedIn() && sp.canPlay() && !prefs.get("spotifyNoPremium");
 
@@ -750,6 +771,7 @@ export function createDjView(app) {
       c.dataset.state = state;
       c.className = `cover ${state ? `playing ${state}` : ""}`;
       c.style.removeProperty("--played");
+      c.parentElement.classList.toggle("on", !!state); // its "+" lights up
       c.querySelector(".pi").textContent = state === "loading" ? "…" : state ? "■" : "▶";
       c.setAttribute("aria-label", `${state ? "Stop" : "Play a preview of"} ${songs.get(c.dataset.play.slice(3))?.title || ""}`);
     }
@@ -831,6 +853,7 @@ export function createDjView(app) {
     if (act === "play-show") return void (app.nowPlaying().key === `show:${s.key}` ? app.stopPlaying() : playShow(s));
     const song = songs.get(hit("[data-song]")?.dataset.song);
     if (!song) return;
+    if (act === "add") return void (found.get(song.key) && app.adder.tap(addable(song)));
     if (act === "stock") return void app.showStock(song, inShops(song), target(song));
     if (hit("[data-play]")) return void app.tapCover(playKey(song), target(song));
     const a = hit("[data-sp]");

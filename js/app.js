@@ -20,6 +20,8 @@ import { searchUrl as youtubeSearchUrl, watchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
 import { mixLink, readMix } from "./mixlink.js";
 import { createDjView } from "./djview.js";
+import { createAdder } from "./playlists.js";
+import { createScanView, SCAN_ICON } from "./scanview.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -67,12 +69,15 @@ document.addEventListener("scroll", (e) => {
 }, { capture: true, passive: true });
 
 let toastTimer;
-/** link: {href, label} adds a link after the message; web: true keeps it on the website (see openOut), here: true in the app. */
+/** link: {href, label} adds a link after the message; web: true keeps it on the website (see openOut), here: true in the app. {act, label}: a button. */
 function toast(message, ms = 3500, link = null) {
   const el = $("#toast");
-  if (link?.here) render(el, html`${message} <a href="${link.href}">${link.label}</a>`);
+  if (link?.act) {
+    render(el, html`${message} <button type="button">${link.label}</button>`);
+    el.querySelector("button").onclick = () => { el.hidden = true; link.act(); };
+  } else if (link?.here) render(el, html`${message} <a href="${link.href}">${link.label}</a>`);
   else if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener"${link.web ? html` data-web` : ""}>${link.label}</a>`);
-  else el.textContent = message;
+  else render(el, html`${message}`);
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -201,7 +206,7 @@ function getDjIndex() {
 // ---------------------------------------------------------------------------
 // Router
 
-const views = ["map", "results", "shops", "djs", "bargains", "settings", "setup"];
+const views = ["map", "results", "shops", "djs", "bargains", "settings", "setup", "scan"];
 const NEEDS_ACCOUNTS = ["results", "bargains"]; // Spotify and Discogs
 let route = { name: "map", arg: "" };
 
@@ -282,6 +287,8 @@ async function onRoute() {
   if (route.name === "results") openResults(route.arg);
   if (route.name === "shops") renderShops();
   if (route.name === "djs") djView.open(route.arg);
+  if (route.name === "scan") scanView.open();
+  else if (was.name === "scan") scanView.leave(); // the camera goes off
   if (route.name === "bargains") renderBargains();
   if (route.name === "settings") renderAccounts($("#view-settings"), false);
   if (route.name === "setup") welcome.open(route.arg);
@@ -1447,6 +1454,7 @@ function setPlaying(key, via) {
   if (route.name === "bargains") drawBargains(true);
   if (route.name === "shops") drawSearch();
   if (route.name === "djs" || djView.nonstop()) djView.playing();
+  if (route.name === "scan") scanView.playing();
 }
 
 function stopPlaying() {
@@ -2499,6 +2507,7 @@ async function renderShops() {
     <header class="page-head"><h1>My shops</h1>
       <p class="muted">Which shop has the most records from your playlists?</p></header>
     <section class="record-search" aria-label="Search for records">
+      <a class="icon scan-go" href="#/scan" aria-label="Scan a record" title="Scan a record">${new Html(SCAN_ICON)}</a>
       <input type="search" id="record-search" value="${search.q}" placeholder="Find a record: artist, title, cat. no."
         aria-label="Search your shops for a record" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div id="search-results" aria-live="polite"></div>
@@ -3978,10 +3987,28 @@ function showStock(song, found, target) {
   showListing(listing, { users: [], shopName: shop.name, target }, found.map((x) => x.listing));
 }
 
+/** "+" on a song: into one of your Spotify playlists (playlists.js). */
+const adder = createAdder({ html, render, raw: (s) => new Html(s), safeUrl, plural, toast, modal: $("#modal"), refresh: () => getIndex(), hush: () => { $("#toast").hidden = true; } });
+
 const djView = createDjView({
+  adder,
   el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover, tapVideo,
   playOnSpotify, spotifyLink, spotifyTrouble, videoFor, moreVideos, pocketTip, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
 });
+
+/** A record in your hand: the camera, and what to do about it (scanview.js). */
+const scanView = createScanView({
+  el: $("#view-scan"), html, render, raw: (s) => new Html(s), safeUrl, price, plural, toast, tapCover, stopPlaying, dealText, marketLinks,
+  nowPlaying: () => nowPlaying, getIndex: () => getIndex(), getDjIndex, followsDjs: () => djs.list().length > 0, flipTarget: () => flipTarget(),
+  discogsUser: async () => {
+    if (!discogsUser) {
+      discogsUser = (await dg.identity()).username;
+      prefs.set("discogsUser", discogsUser);
+    }
+    return discogsUser;
+  },
+});
+for (const a of document.querySelectorAll(".scan-go")) a.insertAdjacentHTML("afterbegin", SCAN_ICON);
 
 // ---------------------------------------------------------------------------
 // Updates. An app opened from the Home Screen keeps running the version it started with (iPhones
@@ -4081,7 +4108,7 @@ async function start() {
       prefs.del("spotifyNoPremium");
       const on = await welcome.checkListed();
       if (!on) go(`#/setup/${encodeURIComponent(location.hash)}`);
-      else if (dg.getToken()) toast("Spotify connected.");
+      else if (!adder.resume() && dg.getToken()) toast("Spotify connected.");
     }
   } catch (err) {
     handleError(err);

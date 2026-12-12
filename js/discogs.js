@@ -3,6 +3,7 @@
 // reads a Discogs seller's stock can read a webshop's the same way: a webshop's id is "cg:<host>".
 import { idb, prefs } from "./store.js";
 import * as cg from "./commonground.js";
+import { cardOf, resultOf } from "./scan.js";
 import { releaseVideos as videosOf } from "./youtube.js";
 
 const API = "https://api.discogs.com";
@@ -663,6 +664,10 @@ async function readRelease(releaseId, { signal, priority = false } = {}) {
     if (err.status !== 404) throw err;
     body = {}; // a release Discogs removed: nothing to know
   }
+  return keepRelease(releaseId, body);
+}
+
+async function keepRelease(releaseId, body) {
   const c = body.community || {};
   const counts = { at: Date.now(), want: c.want ?? 0, have: c.have ?? 0 };
   const genres = { at: Date.now(), genres: body.genres || [], styles: body.styles || [] };
@@ -719,7 +724,36 @@ export async function cachedGenres(releaseIds) {
 }
 
 // ---------------------------------------------------------------------------
-// Your wantlist on Discogs.
+// A record in your hand (see scan.js): found by its barcode, its catalogue number or its name.
+
+/**
+ * Releases on Discogs: by: {barcode} (digits), {catno} or {q} (any words), with what your own lists say
+ * about each (see resultOf). One request.
+ */
+export async function findReleases(by, opts = {}) {
+  const body = await request("/database/search", { type: "release", per_page: 50, ...by }, { priority: true, ...opts });
+  return (body.results || []).map(resultOf);
+}
+
+/**
+ * Everything the app says about one release: {id, master, artist, title, year, country, label, catno, format,
+ * thumb, tracks: [{pos, title, artists}], stats: the cheapest copy as priceStats() has it, want, have}.
+ * One request, kept for a day.
+ */
+export async function releaseCard(releaseId, currency, { signal } = {}) {
+  const key = `card:${releaseId}:${currency}`;
+  const hit = fresh(await idb.get(key).catch(() => null), DAY_MS);
+  if (hit) return hit;
+  const body = await request(`/releases/${encodeURIComponent(releaseId)}`, { curr_abbr: currency }, { signal, priority: true });
+  const card = cardOf(body, currency);
+  await keepRelease(releaseId, body);
+  await idb.set(`stats:${releaseId}:${currency}`, card.stats).catch(() => {});
+  await idb.set(key, card).catch(() => {});
+  return card;
+}
+
+// ---------------------------------------------------------------------------
+// Your wantlist and collection on Discogs.
 
 const WANTS_FRESH_MS = 3600e3; // read it again after an hour: a few requests (100 records each)
 
@@ -748,15 +782,24 @@ function compactWant(w) {
  * added}]}. Saved, and read again when it's over an hour old (or fresh: now). If Discogs can't be
  * reached, the last one saved will do.
  */
-export async function wantlist(username, { signal, fresh: now = false } = {}) {
-  const key = `wants:${username.toLowerCase()}`;
+export function wantlist(username, opts) {
+  return readList(username, "wants", "wants", "wants", opts);
+}
+
+/** The records you own, if you keep them on Discogs: {at, wants: [...]}, each as in your wantlist. Saved like it. */
+export function collection(username, opts) {
+  return readList(username, "owned", "collection/folders/0/releases", "releases", opts);
+}
+
+async function readList(username, name, path, field, { signal, fresh: now = false } = {}) {
+  const key = `${name}:${username.toLowerCase()}`;
   const cached = await idb.get(key).catch(() => null);
   if (cached && !now && Date.now() - cached.at < WANTS_FRESH_MS) return cached;
   try {
     const wants = [];
     for (let page = 1; ; page += 1) {
-      const body = await request(`/users/${encodeURIComponent(username)}/wants`, { per_page: PER_PAGE, page }, { signal, priority: true });
-      wants.push(...(body.wants || []).map(compactWant));
+      const body = await request(`/users/${encodeURIComponent(username)}/${path}`, { per_page: PER_PAGE, page }, { signal, priority: true });
+      wants.push(...(body[field] || []).map(compactWant));
       if (page >= (body.pagination?.pages || 1)) break;
     }
     const out = { at: Date.now(), wants };
@@ -768,9 +811,16 @@ export async function wantlist(username, { signal, fresh: now = false } = {}) {
   }
 }
 
-/** Read the wantlist again next time it's asked for. */
+/** The currency your Discogs account shows prices in, e.g. "GBP", or "". */
+export async function homeCurrency(username, opts) {
+  return (await request(`/users/${encodeURIComponent(username)}`, {}, { priority: true, ...opts })).curr_abbr || "";
+}
+
+/** Read the wantlist and collection again next time they're asked for. */
 export async function forgetWantlist(username) {
-  if (username) await idb.del(`wants:${username.toLowerCase()}`).catch(() => {});
+  if (!username) return;
+  await idb.del(`wants:${username.toLowerCase()}`).catch(() => {});
+  await idb.del(`owned:${username.toLowerCase()}`).catch(() => {});
 }
 
 /** Saved counts for many releases at once (no requests): {want, have} or null for each, in order. */

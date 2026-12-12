@@ -253,7 +253,7 @@
 .tracks { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--ink); }
 .trk {
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr) 46px;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 10px 0;
@@ -356,6 +356,29 @@
   white-space: nowrap;
 }
 .trk .stock::after { content: ""; position: absolute; inset: -9px 0; }
+.ways { display: flex; align-items: center; }
+/* "+": into your playlist. Quiet until its song is playing, when it lights up; a tick once it's in. */
+.add {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 46px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+.add svg { position: relative; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: square; }
+.add::before { content: ""; position: absolute; inset: 6px 5px; background: transparent; transition: background-color 0.2s; }
+.trk.on .add[data-add="add"] { color: var(--signal-ink); }
+.trk.on .add[data-add="add"]::before { background: var(--signal); }
+.add[data-add="in"] { color: var(--ok); }
+.add[data-add="in"] svg { stroke-width: 3; }
+.add.done svg { animation: added 0.34s cubic-bezier(0.2, 1.6, 0.4, 1); }
+@keyframes added { from { transform: scale(0.3) rotate(-18deg); } }
+.add:active svg { transform: scale(0.85); }
 /* The way to the song: lit green once it's found on Spotify, outlined while it's only a search. */
 .sp {
   display: grid;
@@ -415,6 +438,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .static { display: none; }
-  .slot.turning .disc::after, .show-head, .show .tracks, .trk .cover img, .trk.found { animation: none; }
+  .slot.turning .disc::after, .show-head, .show .tracks, .trk .cover img, .trk.found, .add.done svg { animation: none; }
   .trk.found { background: var(--signal); color: var(--signal-ink); }
 }
