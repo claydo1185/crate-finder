@@ -1200,7 +1200,7 @@ body:has(#sheet:not([hidden])) .toast { bottom: auto; top: calc(66px + var(--saf
 .yt-what { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
 .yt-what b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--display); font-size: 1.1rem; letter-spacing: 0.02em; line-height: 1; text-transform: uppercase; padding-top: 2px; }
 .yt-what span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #9d988d; font-size: 0.8rem; }
-.yt-ext, .yt-dock .yt-close {
+.yt-ext, .yt-dock .yt-close, .yt-dock .yt-pocket, .yt-dock .yt-skip {
   flex: none;
   display: grid;
   place-items: center;
@@ -1218,6 +1218,7 @@ body:has(#sheet:not([hidden])) .toast { bottom: auto; top: calc(66px + var(--saf
   text-decoration: none;
 }
 .yt-dock .yt-close { font-size: 1.6rem; }
+.yt-pocket svg, .yt-skip svg { width: 18px; height: 18px; }
 .yt-dock .yt-spotify {
   flex: none;
   height: var(--yt-bar-h);
@@ -1236,8 +1237,8 @@ body:has(#sheet:not([hidden])) .toast { bottom: auto; top: calc(66px + var(--saf
 }
 .yt-dock .yt-spotify:active { background: #c8f53a; color: #0b0b0b; }
 /* On a phone the song's title needs the room more than the artist does. */
-@media (max-width: 480px) { .yt-bar:has(.yt-spotify) .yt-what span { display: none; } }
-.yt-ext:active, .yt-dock .yt-close:active { background: #c8f53a; color: #0b0b0b; }
+@media (max-width: 480px) { .yt-bar:has(.yt-spotify, .yt-skip) .yt-what span { display: none; } }
+.yt-ext:active, .yt-dock .yt-close:active, .yt-dock .yt-pocket:active, .yt-dock .yt-skip:active { background: #c8f53a; color: #0b0b0b; }
 .yt-frame { height: var(--yt-frame-h); background: #000; }
 .yt-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
 body.yt-open .toast { bottom: calc(var(--tabs-h) + var(--safe-b) + var(--yt-bar-h) + var(--yt-frame-h) + 17px); }
@@ -1254,6 +1255,42 @@ body.yt-open .toast { bottom: calc(var(--tabs-h) + var(--safe-b) + var(--yt-bar-
     box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.35);
   }
 }
+
+/* Pocket mode: black all round the video, so the song carries on with the phone put away (see js/pocket.js). */
+.pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: calc(var(--safe-t) + 60px + var(--yt-frame-h)) 24px calc(var(--safe-b) + 28px);
+  background: #000;
+  color: #8a857b;
+  font-size: 0.9rem;
+  text-align: center;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pocket p { margin: 0 auto; max-width: 34ch; }
+.pocket .pocket-song { margin-block: auto; display: grid; gap: 6px; }
+.pocket-song b { font-family: var(--display); font-size: 1.7rem; line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; color: #b9b4a8; }
+.pocket button {
+  align-self: center;
+  min-height: 52px;
+  padding: 0 26px;
+  border: 1.5px solid #4b4842;
+  border-radius: 0;
+  box-shadow: none;
+  background: linear-gradient(#c8f53a, #c8f53a) no-repeat 0 0 / 0 100%;
+  color: #b9b4a8;
+  -webkit-touch-callout: none;
+}
+.pocket button.held { background-size: 100% 100%; color: #0b0b0b; transition: background-size 700ms linear, color 100ms 350ms; }
+body.in-pocket .yt-dock:not(.parked) { position: fixed; z-index: 4001; inset: calc(var(--safe-t) + 16px) 0 auto; width: auto; border: 0; box-shadow: none; background: #000; }
+body.in-pocket .yt-bar, body.in-pocket .toast { display: none; }
 
 /* A new version is ready (Home Screen apps keep running the old one until they're closed). */
 .update {

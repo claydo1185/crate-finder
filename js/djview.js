@@ -347,6 +347,7 @@ export function createDjView(app) {
         <p class="show-facts">${facts(s)}</p>
         <div class="show-acts">
           ${canPlayShows() ? html`<button class="primary" type="button" data-act="play-show"></button>` : ""}
+          <button class="nonstop" type="button" data-act="nonstop"></button>
           <button class="secondary" type="button" data-act="sample"></button>
           ${s.link ? html`<a class="secondary" href="${safeUrl(s.link.href)}" target="_blank" rel="noopener">${s.link.label} ↗</a>` : ""}
         </div>
@@ -354,6 +355,7 @@ export function createDjView(app) {
       <ol class="tracks">${songsIn(s).map((song) => row(song, s))}</ol>`);
     watchRows(box);
     playing();
+    setTimeout(() => { if (!el.hidden) pv.readyPlayer(); }, 800); // so videos start on the tap, once the page itself has loaded
   }
 
   /**
@@ -614,8 +616,87 @@ export function createDjView(app) {
     app.toast(me.heard ? "That's the whole show." : "Deezer has no previews of this show's tracks.");
   }
 
-  /** A preview ended by itself. Returns true when another follows it. */
+  // Non-stop: a show's songs in full, one after another, from YouTube. (Not mixed together, and not with
+  // Spotify's: neither allows it.) The next song's video is found while this one plays, so it follows at once.
+  let run = null; // {show, songs, key, i, heard, unasked, ahead, moving}
+
+  /** Play a show non-stop. Call from the tap. */
+  function playNonstop(show) {
+    if (app.nowPlaying().via === "spotify") sp.pause().catch(() => {});
+    else pv.stop();
+    pv.allowVideo(); // now, while it's still the tap: phones only let a tap start sound
+    sampling = null;
+    run = { show, songs: songsIn(show), key: `run:${show.key}`, i: -1, heard: 0, unasked: 0, ahead: null, moving: false };
+    app.setPlaying(run.key, "loading");
+    nextInRun();
+  }
+
+  /** The first song with a video, from the i-th on: {i, video}, or null when there are none (or nobody can be asked). */
+  async function findInRun(me, i) {
+    for (; i < me.songs.length; i++) {
+      const song = me.songs[i];
+      const video = await app.videoFor(target(song)).catch(() => undefined);
+      if (run !== me) return null;
+      if (video) {
+        me.unasked = 0;
+        return { i, video };
+      }
+      if (video === undefined) {
+        if (++me.unasked >= 3) return null; // no connection, or Discogs needs a rest
+        continue;
+      }
+      noVideo.add(song.key);
+      for (const r of el.querySelectorAll(`[data-song="${CSS.escape(song.key)}"]`)) decorate(r);
+    }
+    return null;
+  }
+
+  async function nextInRun() {
+    const me = run;
+    if (!me || me.moving) return;
+    me.moving = true;
+    for (;;) {
+      const hit = await (me.ahead || findInRun(me, me.i + 1));
+      me.ahead = null;
+      if (run !== me) return;
+      if (!hit) return void endRun(me);
+      const song = me.songs[hit.i];
+      me.i = hit.i;
+      me.key = playKey(song);
+      app.setPlaying(me.key, "preview");
+      const r = $(`.show .trk[data-song="${CSS.escape(song.key)}"]`);
+      const started = await pv.playVideo(hit.video, { name: song.title, artist: credits(song.artist)[0], run: { at: hit.i + 1, of: me.songs.length, skip: nextInRun } });
+      if (run !== me) return;
+      if (started === "refused") { // the song's next best video, or the next song
+        await pv.refuseVideo(hit.video.id);
+        me.ahead = findInRun(me, hit.i);
+        continue;
+      }
+      if (r && !el.hidden && !app.busy()) r.scrollIntoView({ block: "nearest", behavior: glide() });
+      if (!started) app.toast("Tap the video to start. The rest follow by themselves.", 6000);
+      else if (!me.heard) app.pocketTip();
+      me.heard += 1;
+      me.ahead = findInRun(me, hit.i + 1);
+      break;
+    }
+    me.moving = false;
+  }
+
+  function endRun(me) {
+    run = null;
+    pv.stop();
+    app.setPlaying("", "");
+    if (me.unasked >= 3) app.toast(me.heard ? "Couldn't look for the next song's video. Tap Non-stop to try again." : "Couldn't look for videos just now. Try again in a minute.", 7000);
+    else if (!me.heard) app.toast(`No videos found that play here.${app.moreVideos()}`, 7000);
+    else app.toast(`That's the show: ${me.heard} of ${plural(me.songs.length, "track")} played.${me.heard < me.songs.length ? app.moreVideos() : ""}`, 7000);
+  }
+
+  /** A preview or a video ended by itself. Returns true when another follows it. */
   function ended() {
+    if (run) {
+      nextInRun();
+      return true;
+    }
     if (!sampling || sampling.i >= sampling.songs.length - 1) return false;
     nextSample();
     return true;
@@ -662,6 +743,7 @@ export function createDjView(app) {
   function playing() {
     const now = app.nowPlaying();
     if (sampling && now.key !== sampling.key) sampling = null;
+    if (run && now.key !== run.key) run = null; // you stopped it, or played something else
     for (const c of el.querySelectorAll(".trk .cover")) {
       const state = c.dataset.play === now.key ? now.via : "";
       if ((c.dataset.state || "") === state) continue;
@@ -672,7 +754,7 @@ export function createDjView(app) {
       c.setAttribute("aria-label", `${state ? "Stop" : "Play a preview of"} ${songs.get(c.dataset.play.slice(3))?.title || ""}`);
     }
     const song = now.via && now.via !== "loading" && now.key.startsWith("dj:") ? songs.get(now.key.slice(3)) : null;
-    const on = new Set(now.key.startsWith("show:") ? [now.key.slice(5)] : sampling ? [sampling.show.key] : (song?.plays || []).map((p) => p.show.key));
+    const on = new Set(now.key.startsWith("show:") ? [now.key.slice(5)] : sampling || run ? [(sampling || run).show.key] : (song?.plays || []).map((p) => p.show.key));
     for (const slot of el.querySelectorAll(".slot")) slot.classList.toggle("turning", on.has(slot.dataset.slot));
     const s = frontShow();
     const all = $("[data-act=play-show]");
@@ -684,6 +766,12 @@ export function createDjView(app) {
     }
     const taste = $("[data-act=sample]");
     if (taste && s) taste.textContent = sampling?.show === s ? "■ Stop" : "▶ Sample";
+    const through = $("[data-act=nonstop]");
+    if (through && s) {
+      const mine = run?.show === s;
+      render(through, mine ? (now.via === "loading" ? "Finding…" : "■ Stop") : html`${raw(YOUTUBE_ICON)}Non-stop`);
+      through.setAttribute("aria-label", mine ? "Stop" : `Play ${s.name} non-stop, in full, from YouTube`);
+    }
   }
 
   // ------------------------------------------------------------------ taps
@@ -739,6 +827,7 @@ export function createDjView(app) {
     const s = frontShow();
     if (act === "again") return void readAgain();
     if (act === "sample") return void (sampling?.show === s ? app.stopPlaying() : sample(s));
+    if (act === "nonstop") return void (run?.show === s ? app.stopPlaying() : playNonstop(s));
     if (act === "play-show") return void (app.nowPlaying().key === `show:${s.key}` ? app.stopPlaying() : playShow(s));
     const song = songs.get(hit("[data-song]")?.dataset.song);
     if (!song) return;
@@ -789,5 +878,5 @@ export function createDjView(app) {
     }
   });
 
-  return { open, playing, ended };
+  return { open, playing, ended, nonstop: () => Boolean(run) };
 }

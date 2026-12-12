@@ -56,7 +56,9 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      player above the tabs. On an iPhone, tap the video to start it. Tap the cover or × to stop. If the
      record's page has no video, the message offers a YouTube search instead. YouTube stops when the
      phone locks or you leave the app (iPhones and YouTube both block it in web apps), so the player has
-     a **Spotify** button: it plays the full song on your Spotify app, which keeps going.
+     a **Spotify** button: it plays the full song on your Spotify app, which keeps going. For songs that
+     aren't on Spotify there's the moon, **pocket mode**: the screen goes black apart from the video and stays
+     on, so the song carries on while the phone's put away. Hold the button to go back.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
      Spotify in Settings once, it opens the song in the Spotify app instead. Records that aren't from
@@ -95,7 +97,11 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      searches a day), one the app finds on YouTube itself, which is many more. Once there turns out to be
      none, the button fades and searches YouTube instead. The tab loads YouTube's player ahead, out of sight,
      because iPhones only let a tap start sound in a player that's already there: so songs start on the first
-     tap. A video its owner only allows on YouTube is skipped for the song's next one. **Play all** plays a show on your Spotify app (Premium), and **Sample**
+     tap. A video its owner only allows on YouTube is skipped for the song's next one. **Play all** plays a show on your Spotify app (Premium). **Non-stop** plays
+     its songs in full from YouTube, one after another, carrying on while you use the rest of the app; the player
+     shows which song it's on, with a button for the next. Each song's video is found while the one before plays,
+     so the gap is about a second, and songs with no video are skipped. The songs aren't mixed together: Spotify,
+     YouTube and Deezer all rule that out for apps (the NTS link plays the show as the DJ mixed it). **Sample**
      plays 30 seconds of each track. **All tracks** is one list to search and sort.
      **Paste a tracklist** for DJs who only post theirs on Facebook or Instagram, like Luke Una (his
      Mixcloud and Worldwide FM shows have none, and apps can't read Facebook or Instagram posts): copy
@@ -254,8 +260,8 @@ as on Discogs.
   into Crate Finder's storage, because Deezer answers browsers only with a script. When Deezer has
   none, the record's videos come from its Discogs release (one request, kept for a month), checked
   with YouTube's oEmbed (dead and unembeddable links are skipped) and played in YouTube's
-  privacy-enhanced player (youtube-nocookie.com), which the DJs tab loads as soon as it shows a song that
-  isn't on Spotify. No YouTube script runs in Crate Finder itself.
+  privacy-enhanced player (youtube-nocookie.com), which the DJs tab loads when
+  you open it. No YouTube script runs in Crate Finder itself.
 - **Full songs** need Spotify Premium and a Spotify app that's awake: on an iPhone, open Spotify
   first if the app says so (iPhones put Spotify to sleep in the background).
 - **Webshops don't grade second-hand records.** They can still be bargains, marked **Condition not
@@ -295,6 +301,7 @@ js/discogs.js         Discogs API and webshops: stock, users, rate limiting
 js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
+js/pocket.js          pocket mode: a dark screen that stays on while a YouTube song plays
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
 js/mixlink.js         A mix's posted tracklist from its link: its own page, or MixesDB (tested)
 js/crate.js           Your DJs' shows and songs, laid out for the DJs tab (tested)

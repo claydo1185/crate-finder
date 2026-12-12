@@ -257,7 +257,7 @@ async function onRoute() {
   const was = route;
   route = parseRoute();
   if (!views.includes(route.name)) route = { name: "map", arg: "" };
-  if (nowPlaying.via && nowPlaying.via !== "spotify" && (route.name !== was.name || route.arg !== was.arg)) {
+  if (nowPlaying.via && nowPlaying.via !== "spotify" && (route.name !== was.name || route.arg !== was.arg) && !djView.nonstop()) {
     pv.stop();
     nowPlaying = { key: "", via: "" };
   }
@@ -1446,7 +1446,7 @@ function setPlaying(key, via) {
   if (route.name === "results" && run) renderResults(run, true);
   if (route.name === "bargains") drawBargains(true);
   if (route.name === "shops") drawSearch();
-  if (route.name === "djs") djView.playing();
+  if (route.name === "djs" || djView.nonstop()) djView.playing();
 }
 
 function stopPlaying() {
@@ -1457,10 +1457,11 @@ function stopPlaying() {
 
 pv.listen({
   onStop: (failed, ended) => {
-    if (nowPlaying.via !== "preview") return;
-    if (ended && route.name === "djs" && djView.ended()) return; // sampling a show: the next track follows
+    if (nowPlaying.via !== "preview") return false;
+    if (ended && (route.name === "djs" || djView.nonstop()) && djView.ended()) return true; // sampling a show, or playing it non-stop: the next track follows
     setPlaying("", "");
     if (failed) toast("The preview stopped. Check your connection.");
+    return false;
   },
   onProgress: (share) => {
     const cover = document.querySelector(`.cover[data-play="${CSS.escape(nowPlaying.key)}"]`);
@@ -1541,8 +1542,15 @@ async function playItsVideo(key, target, none, refused = null) {
   else if (onSpotify && !prefs.get("ytLockTip")) {
     prefs.set("ytLockTip", true);
     toast("YouTube stops when your phone locks. To keep listening, tap Spotify on the player.", 6000);
-  }
+  } else if (!onSpotify) pocketTip();
   return true;
+}
+
+/** Said once. */
+function pocketTip() {
+  if (prefs.get("pocketTip")) return;
+  prefs.set("pocketTip", true);
+  toast("Putting your phone away? Tap the moon on the player: it keeps playing on a dark screen.", 7000);
 }
 
 /** Tap a song's YouTube button: play (or stop) its video here. Resolves false when there's none to play. */
@@ -3972,7 +3980,7 @@ function showStock(song, found, target) {
 
 const djView = createDjView({
   el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover, tapVideo,
-  playOnSpotify, spotifyLink, spotifyTrouble, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
+  playOnSpotify, spotifyLink, spotifyTrouble, videoFor, moreVideos, pocketTip, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
 });
 
 // ---------------------------------------------------------------------------

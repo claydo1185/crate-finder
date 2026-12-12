@@ -7,6 +7,7 @@ import { pickPreview, normalize, cleanDiscogsArtist } from "./match.js";
 import { releaseVideos, releasesWith } from "./discogs.js";
 import { hasKey, searchVideo } from "./ytsearch.js";
 import { rankVideos, embedUrl, watchUrl } from "./youtube.js";
+import { enterPocket, pocketSong, pocketOver } from "./pocket.js";
 
 const KEEP_MS = 7 * 864e5; // what Deezer has for a song hardly changes: remember it for a week
 const WAIT_MS = 15e3;
@@ -156,7 +157,7 @@ function element() {
   return audio;
 }
 
-/** onStop(failed, ended) when a preview stops by itself (ended: it played to its end); onProgress(0..1) while it plays. */
+/** onStop(failed, ended) when a preview stops by itself (ended: it played to its end), returning true when another follows; onProgress(0..1) while it plays. */
 export function listen({ onStop, onProgress }) {
   listeners.stop = onStop;
   listeners.progress = onProgress;
@@ -310,6 +311,12 @@ function loadPlayer(id, options) {
   }, 250);
 }
 
+/** The video ended: the next one takes its place, or the player closes. */
+function over() {
+  dock.began = false;
+  if (!listeners.stop(false, true)) closeVideo();
+}
+
 function onPlayerMessage(e) {
   if (e.origin !== YT_ORIGIN || e.source !== dock?.frame.contentWindow) return;
   let msg;
@@ -323,7 +330,8 @@ function onPlayerMessage(e) {
   const info = msg.info;
   const about = info?.videoData;
   if (msg.event === "onError" ? [100, 101, 150].includes(info) : about?.errorCode === "auth" && about.video_id === dock.id) {
-    dock.onStart("refused");
+    if (dock.began) over(); // the last song's final messages made it look as if this one had started
+    else dock.onStart("refused");
     return;
   }
   const state = msg.event === "onStateChange" ? info : info?.playerState;
@@ -333,7 +341,10 @@ function onPlayerMessage(e) {
     dock.allowed = true;
     dock.onStart(true);
   }
-  if (state === 0 && dock.began) { closeVideo(true); return; } // it ended
+  if (state === 0 && dock.began) {
+    over();
+    return;
+  }
   if (dock.began && info?.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration));
 }
 
@@ -378,6 +389,7 @@ export function allowVideo() {
 /** Close the YouTube player, if it's open. byYou: closed from the player itself, so the app is told. */
 function closeVideo(byYou = false) {
   if (!dock?.open) return;
+  pocketOver();
   dock.open = false;
   dock.el.classList.add("parked");
   dock.el.inert = true;
@@ -392,14 +404,23 @@ function closeVideo(byYou = false) {
 function drawBar(video, what) {
   const src = document.createElement("span");
   src.className = "yt-src";
-  src.textContent = "YouTube";
+  src.textContent = what.run ? `${what.run.at}/${what.run.of}` : "YouTube";
   const label = document.createElement("span");
   label.className = "yt-what";
   const b = document.createElement("b");
-  b.textContent = video.title || what.name || "";
+  b.textContent = (what.run && what.name) || video.title || what.name || "";
   const by = document.createElement("span");
   by.textContent = what.artist || "";
   label.append(b, by);
+  const skip = document.createElement("button");
+  skip.type = "button";
+  skip.className = "yt-skip";
+  skip.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 4.5v15L16 12zM17 4.5h2.6v15H17z"/></svg>';
+  skip.setAttribute("aria-label", "Next song");
+  skip.addEventListener("click", () => {
+    skip.disabled = true; // this song plays on until the next one's found
+    what.run.skip();
+  });
   const open = document.createElement("a");
   open.className = "yt-ext";
   open.href = watchUrl(video.id);
@@ -407,6 +428,12 @@ function drawBar(video, what) {
   open.rel = "noopener";
   open.textContent = "↗";
   open.setAttribute("aria-label", "Open on YouTube");
+  const pocket = document.createElement("button");
+  pocket.type = "button";
+  pocket.className = "yt-pocket";
+  pocket.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.6 14.6A8.9 8.9 0 0 1 9.4 3.4a8.9 8.9 0 1 0 11.2 11.2z"/></svg>';
+  pocket.setAttribute("aria-label", "Pocket mode: keeps playing with the screen dark");
+  pocket.addEventListener("click", () => enterPocket({ title: b.textContent, artist: by.textContent }));
   const close = document.createElement("button");
   close.type = "button";
   close.className = "yt-close";
@@ -423,19 +450,22 @@ function drawBar(video, what) {
     sp.addEventListener("click", what.onSpotify);
     keep.push(sp);
   }
-  dock.bar.replaceChildren(src, label, ...keep, open, close);
+  dock.bar.replaceChildren(src, label, ...keep, ...(what.run ? [skip, pocket] : [pocket, open]), close);
+  pocketSong({ title: b.textContent, artist: by.textContent });
   dock.frame.title = `${video.title || what.name || "Video"} on YouTube`;
 }
 
 /**
  * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
- * on it, and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
+ * on it; run: {at, of, skip} when it's one of a show's songs playing one after another, in a player that
+ * stays open between them; and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
  * Spotify app doesn't). Resolves true once it's playing, or false if it won't start by itself: then a tap
  * on the video starts it (iPhones, when the player wasn't loaded yet at the tap). "refused" when YouTube
  * won't play it on other sites.
  */
 export function playVideo(video, what = {}) {
-  stop();
+  if (dock?.open && what.run) dock.onStart(false);
+  else stop();
   if (!dock) makeDock();
   const me = dock;
   drawBar(video, what);
