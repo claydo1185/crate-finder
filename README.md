@@ -50,7 +50,9 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      a **Spotify** button: it plays the full song on your Spotify app, which keeps going.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
-     Spotify in Settings once, it opens the song in Spotify instead.
+     Spotify in Settings once, it opens the song in the Spotify app instead. Records that aren't from
+     your playlists are looked up on Spotify when you open the card, so the button names the song it
+     plays; it only searches when Spotify hasn't got the record.
    - **Is this a good price?** Once the stock is in, the app looks up the cheapest copy of each
      record on your playlists for sale anywhere on Discogs, and tags it **good price** (none cheaper),
      **fair price** or **pricey**. Discogs only tells apps the cheapest copy in any condition, and
@@ -267,6 +269,7 @@ js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
+js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
 js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
 js/shops.js           shop list, OpenStreetMap search, linking shops to Discogs or a webshop

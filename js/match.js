@@ -425,6 +425,24 @@ export function pickPreview(results, { song = "", title = "", artist = "" }) {
 }
 
 /**
+ * The song to play on Spotify, from its search results (tracks), by the same rules as pickPreview; of
+ * several versions, the one named most like the song wanted. Returns {id, name, album: its uri} or null.
+ */
+export function pickSpotifySong(tracks, want) {
+  const rows = (tracks || []).filter((t) => t?.id && t.name && !t.is_local).map((t) => ({
+    t, trackId: t.id, trackName: t.name, artistName: (t.artists || []).map((a) => a.name).join(", "),
+    collectionName: t.album?.name || "", previewUrl: t.id,
+  }));
+  if (want.song) {
+    const near = new Map(rows.map((r) => [r, similarity(want.song, r.trackName)]));
+    rows.sort((a, b) => near.get(b) - near.get(a));
+  }
+  const id = pickPreview(rows, want)?.id;
+  const hit = id && rows.find((r) => r.trackId === id).t;
+  return hit ? { id: hit.id, name: hit.name, album: hit.album?.uri || "" } : null;
+}
+
+/**
  * What you typed in My shops' record search, as words: "The Burial – Untrue" -> ["burial", "untrue"].
  * "the" is left out, since Discogs names it in some artists and not others.
  */

@@ -1,5 +1,6 @@
 // Spotify sign-in (PKCE, no secret needed) and reading your playlists.
 import { idb, prefs } from "./store.js";
+import { cleanDiscogsArtist, cleanTitle, pickSpotifySong } from "./match.js";
 
 export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
 // Reading your playlists, and playing a record's song on your Spotify app when you tap its cover.
@@ -141,11 +142,11 @@ export async function api(pathOrUrl, { method = "GET", body } = {}) {
 }
 
 /**
- * Play on your Spotify app (needs Premium): {uris: [track uris]} or {contextUri: album uri}.
- * Returns false when there's no Spotify app open to play on.
+ * Play a song on your Spotify app (needs Premium), then the rest of its album when that's given
+ * (uris). Returns false when there's no Spotify app open to play on.
  */
-export async function play({ uris, contextUri }) {
-  const body = contextUri ? { context_uri: contextUri } : { uris };
+export async function play(uri, albumUri = "") {
+  const body = albumUri ? { context_uri: albumUri, offset: { uri } } : { uris: [uri] };
   try {
     await api("/me/player/play", { method: "PUT", body });
     return true;
@@ -163,12 +164,32 @@ export async function pause() {
   await api("/me/player/pause", { method: "PUT" });
 }
 
-/** The record on Spotify, by its title and artist: {uri, name} or null. */
-export async function findAlbum(title, artist) {
-  const q = `album:${title.replace(/[":]/g, " ")} artist:${artist.replace(/[":]/g, " ")}`;
-  const body = await api(`/search?type=album&limit=1&q=${encodeURIComponent(q)}`);
-  const album = body?.albums?.items?.[0];
-  return album ? { uri: album.uri, name: album.name } : null;
+/**
+ * A song on Spotify: the song given, or else one from the record (title), as {id, name, album} (album:
+ * the record's uri, when it was found by its title). null when Spotify hasn't got it. artist: a name
+ * or a list of names.
+ */
+export async function findSong({ song = "", title = "", artist = "" }) {
+  const plain = (text) => text.replace(/[":]/g, " ").trim();
+  const by = plain(cleanDiscogsArtist([].concat(artist).filter(Boolean)[0]));
+  const look = async (q, want) => {
+    const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`);
+    return pickSpotifySong(body?.tracks?.items, { ...want, artist });
+  };
+  const named = async (name) => {
+    const hit = await look(`${plain(name)} ${by}`, { song: name });
+    return hit && { ...hit, album: "" };
+  };
+  if (song) {
+    const hit = await named(song);
+    if (hit) return hit;
+  }
+  if (!title || /^various\b/i.test(by)) return null; // compilations: no artist to tell them apart by
+  const record = plain(cleanTitle(title));
+  const sides = title.split(/\s+\/\s+/); // a 12" named after both sides: the first one will do
+  return await look(`album:"${record}" artist:"${by}"`, { title })
+    || await look(`${record} ${by}`, { title })
+    || (sides.length > 1 ? named(sides[0]) : null);
 }
 
 export async function me() {

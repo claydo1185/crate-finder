@@ -14,6 +14,7 @@ import {
 } from "./price.js";
 import { prefs, idb } from "./store.js";
 import { searchUrl as youtubeSearchUrl } from "./youtube.js";
+import { appLink } from "./links.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -61,10 +62,10 @@ document.addEventListener("scroll", (e) => {
 }, { capture: true, passive: true });
 
 let toastTimer;
-/** link: {href, label} adds a link after the message. */
+/** link: {href, label} adds a link after the message; web: true keeps it on the website (see openOut). */
 function toast(message, ms = 3500, link = null) {
   const el = $("#toast");
-  if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener">${link.label}</a>`);
+  if (link) render(el, html`${message} <a href="${safeUrl(link.href)}" target="_blank" rel="noopener"${link.web ? html` data-web` : ""}>${link.label}</a>`);
   else el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);
@@ -197,11 +198,43 @@ function getDjIndex() {
 const views = ["map", "results", "shops", "bargains", "settings", "setup"];
 let route = { name: "map", arg: "" };
 
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/**
+ * Open a web address outside Crate Finder. Call straight from the tap. On an iPhone, Spotify and
+ * YouTube open in their apps directly, so you don't come back to a blank screen (see links.js).
+ */
+function openOut(href) {
+  const to = isIos() && appLink(href);
+  if (!to) {
+    window.open(href, "_blank", "noopener");
+    return;
+  }
+  // Still here after a moment: the app may not be on this phone, so offer the website.
+  let told = false;
+  const timer = setTimeout(() => {
+    told = true;
+    toast(`${to.app} didn't open?`, 8000, { href, label: "Use the website", web: true });
+  }, 2500);
+  document.addEventListener("visibilitychange", () => { // it opened
+    clearTimeout(timer);
+    if (told) $("#toast").hidden = true;
+  }, { once: true });
+  location.href = to.url;
+}
+
+// The same for every Spotify and YouTube link on the page.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[target=_blank]");
+  if (!a || "web" in a.dataset || !isIos() || !appLink(a.href)) return;
+  e.preventDefault();
+  openOut(a.href);
+});
+
 /** On an iPhone or iPad, in Safari rather than opened from the Home Screen. */
 function iosBrowserTab() {
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const homeScreen = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-  return ios && !homeScreen;
+  return isIos() && !homeScreen;
 }
 
 function ready() {
@@ -1216,12 +1249,11 @@ pv.listen({
   },
 });
 
-function spotifyLink(target) {
-  return {
-    href: target.id ? `https://open.spotify.com/track/${encodeURIComponent(target.id)}`
-      : `https://open.spotify.com/search/${encodeURIComponent(`${target.artist} ${target.title}`)}`,
-    label: "Open in Spotify",
-  };
+/** The song on Spotify when it's known (see findOnSpotify), or a search for it. */
+function spotifyLink(target, song = spotifySong(target)) {
+  if (song) return { href: `https://open.spotify.com/track/${encodeURIComponent(song.id)}`, label: "Play on Spotify" };
+  const by = target.song && target.songArtists?.length ? target.songArtists[0] : target.artist;
+  return { href: `https://open.spotify.com/search/${encodeURIComponent(`${by} ${target.song || target.title}`)}`, label: "Search Spotify" };
 }
 
 /** A search on YouTube for the row's song or record, for the toast when there's nothing to play here. */
@@ -1269,6 +1301,7 @@ async function tapCover(key, target) {
     }
     if (nowPlaying.key !== key) return; // you tapped something else meanwhile
     if (!found) {
+      findOnSpotify(target); // for the player's Spotify button
       const video = await videoFor(target);
       if (nowPlaying.key !== key) return;
       if (!video) {
@@ -1279,14 +1312,7 @@ async function tapCover(key, target) {
       setPlaying(key, "preview");
       const artist = [].concat(target.songArtists?.length ? target.songArtists : target.artist).filter(Boolean)[0] || "";
       // YouTube stops when the phone locks or you leave the app; the Spotify app keeps going.
-      const onSpotify = sp.isSignedIn() ? () => {
-        const opensApp = !sp.canPlay() || prefs.get("spotifyNoPremium"); // no Premium: the Spotify app plays it
-        playOnSpotify(key, target);
-        if (opensApp) {
-          pv.stop();
-          setPlaying("", "");
-        }
-      } : null;
+      const onSpotify = sp.isSignedIn() ? () => playOnSpotify(key, target) : null;
       const started = await pv.playVideo(video, { artist, onSpotify });
       if (nowPlaying.key !== key) return;
       const wanted = target.song && !video.exact ? ` (no video of “${target.song}”)` : "";
@@ -1311,41 +1337,77 @@ async function tapCover(key, target) {
   }
 }
 
+// Songs looked up on Spotify before you tap, so the tap opens the song itself (Spotify starts a song it's
+// sent to; a search just opens): what was asked -> {song: {id, name, album} or null once known, job}.
+const spotifySongs = new Map();
+const spotifyKey = (t) => JSON.stringify([t.song, t.songArtists, t.title, t.artist]);
+
+/** The song a play target has on Spotify: null when it isn't there, undefined until it's been looked up. */
+const spotifySong = (t) => (t.id ? { id: t.id, name: t.name || t.song, album: "" } : spotifySongs.get(spotifyKey(t))?.song);
+
+/** Look the song up, once. Resolves to it, or null when it isn't there or Spotify can't be asked. */
+function findOnSpotify(t) {
+  if (t.id) return Promise.resolve(spotifySong(t));
+  if (!sp.isSignedIn()) return Promise.resolve(null);
+  const key = spotifyKey(t);
+  let hit = spotifySongs.get(key);
+  if (!hit) {
+    spotifySongs.set(key, hit = { song: undefined });
+    const asked = { song: t.song, title: t.title, artist: t.song && t.songArtists?.length ? t.songArtists : t.artist };
+    hit.job = sp.findSong(asked).then((song) => (hit.song = song), () => {
+      spotifySongs.delete(key); // ask again next time
+      return null;
+    });
+  }
+  return hit.job;
+}
+
 /**
- * The card's "Full song on Spotify": play it on your Spotify app, without leaving Crate Finder
- * (needs Premium, and permission from a Spotify sign-in since this feature). Otherwise open it in Spotify.
+ * The card's Spotify button (and the YouTube player's): play the song on your Spotify app, without
+ * leaving Crate Finder (needs Premium, and permission from a Spotify sign-in since this feature).
+ * Otherwise open the song in Spotify.
  */
 async function playOnSpotify(key, target) {
   if (!target) return;
-  const link = spotifyLink(target);
-  // Phones only let a tap open another app straight away, before the app waits for anything.
+  // Phones only let a tap open another app for a moment after it: past that, offer the song to tap.
+  const open = (song) => {
+    if (nowPlaying.key && nowPlaying.via !== "spotify") { // Spotify starts the song itself when nothing else plays
+      pv.stop();
+      setPlaying("", "");
+    }
+    const link = spotifyLink(target, song);
+    if (navigator.userActivation?.isActive !== false) {
+      openOut(link.href);
+      return true;
+    }
+    toast(song ? `“${song.name}” is on Spotify.` : "Couldn't find this one on Spotify.", 8000, link);
+    return false;
+  };
+  let song = spotifySong(target);
+  if (song === undefined) { // tapped before it was found
+    toast("Finding it on Spotify…", 5000);
+    song = await Promise.race([findOnSpotify(target), new Promise((ok) => setTimeout(ok, 4000, null))]);
+    $("#toast").hidden = true;
+  }
   if (!sp.isSignedIn() || !sp.canPlay() || prefs.get("spotifyNoPremium")) {
-    window.open(link.href, "_blank", "noopener");
-    if (sp.isSignedIn() && !sp.canPlay() && !prefs.get("playTipShown")) {
+    if (open(song) && sp.isSignedIn() && !sp.canPlay() && !prefs.get("playTipShown")) {
       prefs.set("playTipShown", true);
       toast("To play full songs without leaving Crate Finder, reconnect Spotify in Settings.", 6000);
     }
     return;
   }
   if (nowPlaying.via !== "spotify") pv.stop();
+  const link = spotifyLink(target);
   try {
-    let what = target.id ? { uris: [`spotify:track:${target.id}`] } : null;
-    let label = target.name || target.title;
-    if (!what) {
-      const album = await sp.findAlbum(target.title, target.artist).catch(() => null);
-      if (album) [what, label] = [{ contextUri: album.uri }, album.name];
-      else if (target.fallback?.id) [what, label] = [{ uris: [`spotify:track:${target.fallback.id}`] }, target.fallback.name];
-    }
-    if (!what) {
-      toast("Couldn't find this record on Spotify.", 6000, { ...link, label: "Search Spotify" });
+    song ||= target.fallback?.id ? target.fallback : null; // another song of theirs, from your playlists
+    if (!song) {
+      toast("Couldn't find this record on Spotify.", 6000, link);
       return;
     }
-    if (await sp.play(what)) {
+    if (await sp.play(`spotify:track:${song.id}`, song.album)) {
       setPlaying(key, "spotify");
-      toast(`Playing “${label}” on Spotify. Tap the cover to pause.`);
-    } else {
-      toast("Open Spotify on this phone first, then tap the button again.", 6000, link);
-    }
+      toast(`Playing “${song.name}” on Spotify. Tap the cover to pause.`);
+    } else open(song); // Spotify isn't running on anything: start it with the song
   } catch (err) {
     if (err.reason === "PREMIUM_REQUIRED") {
       prefs.set("spotifyNoPremium", true);
@@ -1356,6 +1418,13 @@ async function playOnSpotify(key, target) {
       toast(err.status === 403 ? "Reconnect Spotify in Settings to play from here." : err.message || "Couldn't play that.", 6000, link);
     }
   }
+}
+
+/** What the card's Spotify button says: the song it plays, when the row isn't itself a song of yours. */
+function spotifyLabel(target) {
+  const song = spotifySong(target);
+  if (target.id || song === undefined) return "▶ Full song on Spotify";
+  return song ? `▶ “${song.name}” on Spotify` : "Search Spotify ↗";
 }
 
 const DEAL_TAG = { good: "good price", fair: "fair price", high: "pricey" };
@@ -1991,11 +2060,17 @@ function showListing(l, r, copies = [], online = null) {
     </dl>
     ${notes}
     ${others}
-    ${target ? html`<button type="button" class="wide play-btn" data-spotify="${key}">▶ Full song on Spotify</button>` : ""}
+    ${target ? html`<button type="button" class="wide play-btn" data-spotify="${key}">${spotifyLabel(target)}</button>` : ""}
     <a class="primary wide" href="${safeUrl(l.uri)}" target="_blank" rel="noopener">${webshop ? "Open in their webshop" : "Open on Discogs"}</a>
     ${marketLinks(l)}
   </div>`);
   modal.hidden = false;
+  if (target && spotifySong(target) === undefined) {
+    findOnSpotify(target).then(() => {
+      const btn = $("[data-spotify]", modal);
+      if (btn?.dataset.spotify === key) btn.textContent = spotifySong(target) === undefined ? "Search Spotify ↗" : spotifyLabel(target);
+    });
+  }
   if (!online && checkable && !(l.releaseId && r.prices.has(l.releaseId))) {
     const signal = r.ctrl?.signal;
     const show = (text) => {

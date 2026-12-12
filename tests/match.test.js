@@ -265,3 +265,22 @@ test("record search finds artist, title, label and catalogue number", () => {
   assert.ok(!finds("none", { artist: "X", title: "Y", label: "", catno: "none" })); // "none" isn't a catalogue number
   assert.ok(finds("lp002", l)); // digits can be anywhere in the catalogue number
 });
+
+test("Spotify: the song itself, the right version of it, or a song from the record", () => {
+  const { pickSpotifySong } = matchExports;
+  const t = (id, name, artists, album) => ({ id, name, artists: artists.map((a) => ({ name: a })), album: { name: album, uri: `spotify:album:${album}` } });
+  const tracks = [
+    t("1", "Promised Land", ["Style Council"], "Covers"),
+    t("2", "Promised Land - Club Mix", ["Joe Smooth"], "Promised Land"),
+    t("3", "Promised Land", ["Joe Smooth", "Anthony Thomas"], "House Classics"),
+    t("4", "Purple Haze", ["Joe Smooth"], "Promised Land"),
+  ];
+  assert.equal(pickSpotifySong(tracks, { song: "Promised Land", artist: "Joe Smooth" }).id, "3");
+  assert.equal(pickSpotifySong(tracks, { song: "Promised Land (Club Mix)", artist: ["Joe Smooth"] }).id, "2");
+  assert.deepEqual(pickSpotifySong(tracks, { title: "Promised Land", artist: "Joe Smooth (2)" }),
+    { id: "2", name: "Promised Land - Club Mix", album: "spotify:album:Promised Land" });
+  assert.equal(pickSpotifySong(tracks, { song: "Promised Land", artist: "Someone Else" }), null); // not a cover
+  assert.equal(pickSpotifySong(tracks, { title: "Rejoice", artist: "Joe Smooth" }), null);
+  assert.equal(pickSpotifySong([null, { id: "", name: "x" }], { song: "x", artist: "y" }), null);
+  assert.equal(pickSpotifySong(undefined, { song: "x", artist: "y" }), null);
+});
