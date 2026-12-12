@@ -119,20 +119,20 @@ export async function findOnNts(name, { signal } = {}) {
 export function fromName(text) {
   const name = (text || "").trim().replace(/\s+/g, " ");
   if (!name || /:\/\/|^www\.|\.(com|net|org|live|fm|io|co)\b|\//i.test(name)) {
-    throw new Error("Paste a link to an NTS show (nts.live/shows/…), a Mixcloud page (mixcloud.com/…) or a MixesDB DJ (mixesdb.com/w/Category:…), or type the DJ's name.");
+    throw new Error("Paste a link to an NTS show (nts.live/shows/…), a Mixcloud page (mixcloud.com/…) or a MixesDB DJ (mixesdb.com/w/Category:…), or type the DJ's name. For one mix, add its DJ first, then paste the link under their name.");
   }
   const slug = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return { source: "pasted", slug: slug || "dj", name };
 }
 
-async function getJson(url, signal) {
+export async function getJson(url, signal) {
   const res = await fetch(url, { signal });
   if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "Not found." : `Couldn't read it (${res.status}).`), { status: res.status });
   return res.json();
 }
 
-const nts = (path) => `https://www.nts.live/api/v2/shows/${path}`;
-const mixcloud = (path) => `https://api.mixcloud.com/${path}`;
+export const nts = (path) => `https://www.nts.live/api/v2/shows/${path}`;
+export const mixcloud = (path) => `https://api.mixcloud.com/${path}`;
 const trackid = (day) => { // "2026-12-11" -> that day's log
   const [y, m, d] = day.split("-");
   return `https://3rqvxp6o77.execute-api.eu-central-1.amazonaws.com/api/archive/${d}/${m}/${y}`;
@@ -232,14 +232,18 @@ const DASH_BULLET = /^[-–—]\s+/;
 const TIME = /^[[(]?\d{1,3}(?::\d{2}){1,2}[\])]?\s*[-–—:.]?\s*/; // "12:34", "[1:02:33]", MixesDB's "[105:12]"
 const CUE = /^\[\d{1,3}\]\s*/; // MixesDB's minute marks: "[02]", "[107]"
 const PLAYED_WITH = /^w\/\s*/i; // 1001Tracklists: "w/ Artist - Title", played over the track before
-const UNKNOWN = /^(?:\?+|id|unknown|n\/a)$/i; // "? - ?", "ID - ID": a track nobody named
+const UNKNOWN = /^(?:\?+|id|unknown(?: (?:artist|track|title))?|n\/a)$/i; // "? - ?", "ID - ID": a track nobody named
 const NUMBER = /^(?:#?\d{1,3}\s*[.)\]:]|0\d(?=\s))\s*/; // "1." "01)" "#3:" or a padded "01 "
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D\u20E3]/gu;
+const PLAYED_ON = /(?:\s*[·•|]\s*(?:Spotify|Deezer|YouTube|Apple Music|Tidal|Beatport|Bandcamp|SoundCloud|Discogs)\b)+.*$/i; // TrackID.ninja's links after a track
 const NOT_TRACKS = /^(?:track ?list(?:ing)?|playlist|mixed|presented|hosted|produced|recorded|artwork|photo)\b/i;
+
+/** Whether a track has a name: not "ID - ID" or NTS's "Unknown Artist - Unknown Track". */
+export const isNamed = (t) => !UNKNOWN.test(t.artist) && !UNKNOWN.test(t.title);
 
 /** One line of a pasted tracklist as {artist, title}, or null when it isn't a track. */
 function trackLine(raw) {
-  let line = raw.replace(EMOJI, " ").replace(/\s+/g, " ").trim();
+  let line = raw.replace(EMOJI, " ").replace(/\s+/g, " ").replace(PLAYED_ON, "").trim();
   if (!line || /https?:\/\/|www\.|^#|@\w|:$/i.test(line) || line.length > 150) return null;
   for (let before = ""; before !== line;) { // strip bullets, numbers and times, in any order
     before = line;
@@ -265,8 +269,7 @@ function trackLine(raw) {
     .replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
   // A sentence with a dash in it isn't a track: "My latest show is up on Worldwide FM - listen back…"
   if (!artist || !title || artist.length > 60 || artist.split(" ").length > 7 || title.length > 100) return null;
-  if (UNKNOWN.test(artist) || UNKNOWN.test(title)) return null;
-  return { artist, title };
+  return isNamed({ artist, title }) ? { artist, title } : null;
 }
 
 /**
@@ -307,7 +310,7 @@ export function tracklistDate(text, now = Date.now()) {
 // MixesDB: its wiki API lets other sites read it. A DJ's sets are the pages in their category
 // ("Category:Luke_Una"), titled "2026-11-06 - Bear Winder - Soul Heaven Radio 024".
 
-const mixesdbUrl = (params) => `${MIXESDB}?${new URLSearchParams({ ...params, format: "json", formatversion: "2", origin: "*" })}`;
+export const mixesdbUrl = (params) => `${MIXESDB}?${new URLSearchParams({ ...params, format: "json", formatversion: "2", origin: "*" })}`;
 
 /** A DJ's name from a link to their MixesDB category: "mixesdb.com/w/Category:Luke_Una" -> "Luke Una". */
 export function mixesdbName(text) {
@@ -456,21 +459,25 @@ function pastedShows(dj) {
 
 /**
  * A DJ's shows with their MixesDB sets and what you pasted added. A set on the day of one of their shows
- * is that show (MixesDB lists NTS shows too), so it's left out. mixesdb says what MixesDB had: their
+ * (or of a mix you added by its link) is that show (MixesDB lists NTS shows too), so it's left out. mixesdb says what MixesDB had: their
  * category's name, "" when it has none, missing when it hasn't been checked yet.
  */
 async function withExtras(dj, data, mx) {
   const pasted = await pastedShows(dj);
-  const days = new Set((data?.shows || []).map((x) => londonTime(x.date).day));
+  const known = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
+  const days = new Set(known.map((x) => londonTime(x.date).day));
   const sets = (mx?.shows || []).filter((x) => !days.has(londonTime(x.date).day));
   if (!pasted.length && !mx) return data;
   return { at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...pasted], mixesdb: mx ? mx.category || "" : undefined };
 }
 
-/** Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. */
-export async function addPasted(dj, tracks, now = Date.now(), date = now) {
-  const shows = await pastedShows(dj);
-  shows.push({ id: `pasted:${now}`, date, name: "Pasted tracklist", tracks, pasted: true });
+/**
+ * Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. One read from
+ * a mix's link has the mix's name and an id, so saving the same mix again replaces it.
+ */
+export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist" } = {}) {
+  const shows = (await pastedShows(dj)).filter((x) => x.id !== id);
+  shows.push({ id, date, name, tracks, pasted: true });
   await idb.set(`${key(dj)}:pasted`, shows);
 }
 

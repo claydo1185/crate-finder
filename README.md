@@ -86,6 +86,12 @@ apps keep theirs. The Home Screen app has its own sign-ins, separate from Safari
      pasted it; **Forget pasted** removes them. Pasted 1001Tracklists and MixesDB pages work too (cue
      marks, "w/" and "ID - ID" lines are handled). 1001Tracklists can't be read by the app itself: it
      blocks automated reading.
+     **Paste a mix's link** (Mixcloud, SoundCloud, YouTube, NTS or MixesDB) in the same box and the app
+     looks for its posted tracklist: on the mix's own page (NTS's tracklist, or a Mixcloud or SoundCloud
+     description) and on MixesDB, which can be searched by a mix's link. It doesn't listen to the mix:
+     that needs a music recognition service's song library, and they charge. When nobody has posted a
+     tracklist it says so and where else to look (photos, Auto Shazam, TrackID.ninja, whose copied lists
+     paste in cleanly). YouTube descriptions and SoundCloud's short share links can't be looked up in full.
      **Read from photos** reads a typed tracklist in photos, like Luke Una's Instagram carousels: save
      the photos (or screenshot them), tap it and pick them all. Tesseract (vendor/tesseract, about 6 MB,
      loaded the first time) reads them on the phone; coloured ink is faded so handwritten notes drop
@@ -269,6 +275,7 @@ js/commonground.js    reading Common Ground webshop pages (pure, tested)
 js/spotify.js         Spotify sign-in (PKCE) and playlists
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
+js/mixlink.js         A mix's posted tracklist from its link: its own page, or MixesDB (tested)
 js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
 js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js

@@ -15,6 +15,7 @@ import {
 import { prefs, idb } from "./store.js";
 import { searchUrl as youtubeSearchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
+import { mixLink, readMix } from "./mixlink.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -533,7 +534,7 @@ async function drawDjs(el) {
       </div>
       <p class="dj-meta">${dj.source === "pasted" ? "" : `${djs.SOURCE_NAMES[dj.source]} · `}<span data-dj-status>${djStatus(dj, null)}</span></p>
       <details class="dj-paste">
-        <summary>Paste a tracklist</summary>
+        <summary>Paste a mix's link or a tracklist</summary>
         <button class="link" type="button" data-act="dj-unpaste" data-dj="${k}" hidden>Forget the pasted tracks</button>
         <form data-form="paste" data-dj="${k}">
           <div class="photo-read">
@@ -542,7 +543,7 @@ async function drawDjs(el) {
             <input type="file" accept="image/*" multiple hidden data-photos aria-label="Photos of a tracklist for ${dj.name}">
           </div>
           <textarea name="text" rows="6" class="wide" aria-label="Tracklist for ${dj.name}"
-            placeholder="Paste a post, a show's description, or a 1001Tracklists or MixesDB page. Lines like “Artist – Title” are kept."></textarea>
+            placeholder="Paste a link to a mix (Mixcloud, SoundCloud, YouTube, NTS), a post, or a tracklist from anywhere. Lines like “Artist – Title” are kept."></textarea>
           <p class="muted small" data-paste-note>Nothing pasted yet.</p>
           <button class="primary" type="submit" disabled>Save tracks</button>
         </form>
@@ -561,19 +562,70 @@ async function drawDjs(el) {
   update(await Promise.all(list.map((dj) => djs.load(dj).catch((err) => ({ error: err.message })))));
 }
 
-/** While you paste: how many tracks the app found, before you save them. */
+const trackText = (t) => `${t.artist} – ${t.title}`;
+const pasteMix = new WeakMap(); // a paste box -> the mix its tracks were read from, by its link (see readMix)
+let linkTimer = 0;
+
+/**
+ * What's in a paste box: {tracks, mix}. mix: the one its tracks came from, unless you've since pasted
+ * something else over them. Its lines count as they were read, even ones that don't look like a track.
+ */
+function pasted(form) {
+  const text = form.elements.text.value;
+  const mix = pasteMix.get(form);
+  const theirs = new Map(mix?.tracks.map((t) => [trackText(t), t]));
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  if (!lines.some((line) => theirs.has(line))) return { tracks: djs.parseTracklist(text), mix: null };
+  const tracks = new Map(lines.flatMap((line) => (theirs.has(line) ? [theirs.get(line)] : djs.parseTracklist(line)))
+    .map((t) => [trackText(t).toLowerCase(), t]));
+  return { tracks: [...tracks.values()], mix };
+}
+
+/** While you paste: how many tracks the app found, before you save them. A link to a mix is looked up. */
 function onPasteInput(e) {
   const form = e.target.closest("[data-form=paste]");
   if (!form) return;
-  const tracks = djs.parseTracklist(form.elements.text.value);
-  const date = djs.tracklistDate(form.elements.text.value);
+  clearTimeout(linkTimer);
+  const { tracks, mix } = pasted(form);
+  const link = tracks.length ? null : mixLink(form.elements.text.value);
+  if (link) linkTimer = setTimeout(readMixLink, 400, form, link); // once you've stopped typing
+  const date = mix?.date || djs.tracklistDate(form.elements.text.value);
   const shown = tracks.slice(0, 2).map((t) => `${t.artist} – ${t.title}`).join(", ");
   $("[data-paste-note]", form).textContent = tracks.length
-    ? `${plural(tracks.length, "track")} found${date ? `, from the show on ${shortDate(date)}` : ""}: ${shown}${tracks.length > 2 ? ", …" : ""}`
+    ? `${plural(tracks.length, "track")} found${mix ? ` on ${mix.from}, from “${mix.name}”${date ? ` (${shortDate(date)})` : ""}`
+      : date ? `, from the show on ${shortDate(date)}` : ""}: ${shown}${tracks.length > 2 ? ", …" : ""}`
+    : link ? "Looking for this mix's tracklist…"
     : form.elements.text.value.trim() ? "No “Artist – Title” lines found." : "Nothing pasted yet.";
   const button = $("button[type=submit]", form);
   button.disabled = !tracks.length;
   button.textContent = tracks.length ? `Save ${plural(tracks.length, "track")}` : "Save tracks";
+}
+
+/** A mix's link in the paste box: its posted tracklist goes in the box to check, or it says where else to look. */
+async function readMixLink(form, link) {
+  const box = form.elements.text;
+  const asked = box.value;
+  const note = $("[data-paste-note]", form);
+  let mix;
+  try {
+    mix = await readMix(link);
+  } catch (err) {
+    if (box.value === asked) note.textContent = err.status || err.name === "TypeError" ? "Couldn't look that link up just now. Try again in a minute." : err.message;
+    return;
+  }
+  if (box.value !== asked) return; // you've changed it meanwhile
+  if (mix.tracks.length) {
+    pasteMix.set(form, mix);
+    box.value = mix.tracks.map(trackText).join("\n");
+    box.rows = Math.min(16, Math.max(6, mix.tracks.length + 1));
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  const hours = mix.seconds > 7200 ? `, and this one's ${Math.floor(mix.seconds / 3600)} h ${Math.round(mix.seconds % 3600 / 60)} min` : "";
+  render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""} where the app can read it. If it's in a photo, use
+    <b>Read from photos</b>. Or have the mix listened to: play it with <b>Auto Shazam</b> on, or try
+    <a href="https://trackid.ninja/" target="_blank" rel="noopener">TrackID.ninja</a> (free for 2 hours of mixes a month${hours}),
+    then paste what it finds here.`);
 }
 
 async function savePaste(e) {
@@ -581,12 +633,13 @@ async function savePaste(e) {
   const form = e.target;
   const el = e.currentTarget;
   const dj = djs.list().find((d) => djs.key(d) === form.dataset.dj);
-  const tracks = djs.parseTracklist(form.elements.text.value);
+  const { tracks, mix } = pasted(form);
   if (!dj || !tracks.length) return;
   $("button[type=submit]", form).disabled = true;
   try {
     const now = Date.now();
-    await djs.addPasted(dj, tracks, now, djs.tracklistDate(form.elements.text.value, now) || now);
+    await djs.addPasted(dj, tracks, now, mix?.date || djs.tracklistDate(form.elements.text.value, now) || now,
+      mix ? { id: mix.id, name: mix.name || undefined } : {});
     toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
   } catch (err) {
     toast("Couldn't save them on this phone.");
