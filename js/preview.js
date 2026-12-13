@@ -157,7 +157,7 @@ function element() {
   return audio;
 }
 
-/** onStop(failed, ended) when a preview stops by itself (ended: it played to its end), returning true when another follows; onProgress(0..1) while it plays. */
+/** onStop(failed, ended) when a preview stops by itself (ended: it played to its end), returning true when another follows; onProgress(0..1, seconds) while it plays (seconds: only a video's). */
 export function listen({ onStop, onProgress }) {
   listeners.stop = onStop;
   listeners.progress = onProgress;
@@ -345,7 +345,7 @@ function onPlayerMessage(e) {
     over();
     return;
   }
-  if (dock.began && info?.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration));
+  if (dock.began && info?.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration), info.currentTime);
 }
 
 function makeDock() {
@@ -456,7 +456,7 @@ function drawBar(video, what) {
 }
 
 /**
- * Play a YouTube video (from findVideo) in the player above the tabs; what: {name, artist} to show
+ * Play a YouTube video (from findVideo; start: seconds in) in the player above the tabs; what: {name, artist} to show
  * on it; run: {at, of, skip} when it's one of a show's songs playing one after another, in a player that
  * stays open between them; and onSpotify: a tap on the bar's Spotify button (YouTube stops when the phone locks; the
  * Spotify app doesn't). Resolves true once it's playing, or false if it won't start by itself: then a tap
@@ -476,14 +476,22 @@ export function playVideo(video, what = {}) {
   me.el.classList.remove("parked");
   me.el.inert = false;
   const started = new Promise((r) => { me.onStart = r; });
-  if (me.ready) tell("loadVideoById", video.id);
-  else loadPlayer(video.id);
+  if (me.ready) tell("loadVideoById", video.id, video.start || 0);
+  else loadPlayer(video.id, { start: video.start });
   if (!me.el.isConnected) document.body.append(me.el);
   document.body.classList.add("yt-open");
   const { onStart } = me;
   started.then((how) => { if (how === true) prefs.set("ytLast", video.id); });
   setTimeout(() => onStart(me.state === 3), START_MS); // 3: still loading, so it will start
   return started;
+}
+
+/** Move the video that's playing to a time in it. Returns false when it isn't that one, or it hasn't started. */
+export function seekVideo(id, seconds) {
+  if (!dock?.open || dock.id !== id || !dock.began) return false;
+  tell("seekTo", seconds, true);
+  tell("playVideo"); // if you'd paused it
+  return true;
 }
 
 /** Whether the YouTube player is open. */

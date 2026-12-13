@@ -11,7 +11,7 @@ import * as djs from "./djs.js";
 import { prefs, idb } from "./store.js";
 import { recordKey, searchTerms, searchMatches } from "./match.js";
 import { showsOf, songsOf, songKey, sortSongs, songText, credits, clock } from "./crate.js";
-import { searchUrl as youtubeSearchUrl } from "./youtube.js";
+import { searchUrl as youtubeSearchUrl, watchUrl } from "./youtube.js";
 
 const ALL = "all";
 const DAY = 864e5;
@@ -348,7 +348,7 @@ export function createDjView(app) {
         <p class="show-facts">${facts(s)}</p>
         <div class="show-acts">
           ${canPlayShows() ? html`<button class="primary" type="button" data-act="play-show"></button>` : ""}
-          <button class="nonstop" type="button" data-act="nonstop"></button>
+          <button class="nonstop" type="button" data-act="${s.video ? "set" : "nonstop"}"></button>
           <button class="secondary" type="button" data-act="sample"></button>
           ${s.link ? html`<a class="secondary" href="${safeUrl(s.link.href)}" target="_blank" rel="noopener">${s.link.label} ↗</a>` : ""}
         </div>
@@ -375,14 +375,16 @@ export function createDjView(app) {
   /** A track. inShow: the show it's listed under, if it is; its other shows are then "also". */
   function row(song, inShow = null) {
     const whole = song.all || song;
-    const at = inShow && clock(whole.plays.find((p) => p.show === inShow)?.at);
+    const into = inShow && whole.plays.find((p) => p.show === inShow)?.at;
+    const at = clock(into);
     const others = whole.plays.filter((p) => p.show !== inShow);
     const only = inShow?.djName || (station.key === ALL ? "" : station.name);
     return html`<li class="trk" data-song="${song.key}">
       <button class="cover" type="button" data-play="${playKey(song)}" aria-label="Play a preview of ${song.title}">
         <span class="ph"></span><span class="pi" aria-hidden="true">▶</span></button>
       <div class="what"><b class="t">${song.title}</b><span class="a">${song.artist}</span>
-        <div class="m">${at ? html`<span>${at}</span>` : ""}${others.length ? html`${inShow ? html`<span>Also</span>` : ""}${
+        <div class="m">${!at ? "" : !inShow.video ? html`<span>${at}</span>`
+          : html`<button class="when" type="button" data-set="${inShow.key}" data-into="${into}" aria-label="Play the set from ${song.title}, ${at} in">▶ ${at}</button>`}${others.length ? html`${inShow ? html`<span>Also</span>` : ""}${
           !inShow && others.length > 1 ? html`<b class="times">Played ${others.length} times</b>` : ""}${from(song, others, only, !inShow)}` : ""}</div></div>
       <div class="ways"><button class="add" type="button" data-act="add" hidden></button>
         <a class="sp" target="_blank" rel="noopener" data-sp></a></div>
@@ -754,6 +756,50 @@ export function createDjView(app) {
     me.moving = false;
   }
 
+  let set = null; // {show, key, now}: playing a set's own video, as the DJ mixed it; now: the song it's got to
+
+  /** Play a set's video from some seconds in, or move to there if it's playing. Call from the tap. */
+  async function playSet(show, from = 0, rowEl = null) {
+    if (set?.show.key === show.key && pv.seekVideo(show.video, from)) return;
+    if (app.nowPlaying().via === "spotify") sp.pause().catch(() => {});
+    else pv.stop();
+    pv.allowVideo(); // now, while it's still the tap: phones only let a tap start sound
+    sampling = null;
+    run = null;
+    const me = { show, key: `set:${show.key}`, now: "" };
+    set = me;
+    app.setPlaying(me.key, "preview");
+    const started = await pv.playVideo({ id: show.video, title: show.name, start: from }, { artist: show.djName });
+    if (set !== me) return;
+    if (pv.videoOpen()) rowEl?.scrollIntoView({ block: "nearest", behavior: glide() }); // the player may have covered it
+    if (started === "refused") {
+      pv.stop();
+      app.setPlaying("", "");
+      app.toast("YouTube only plays that one on its own site.", 7000, { href: `${watchUrl(show.video)}&t=${Math.floor(from)}`, label: "Open YouTube" });
+    } else if (!started) app.toast("Tap the video to start the set.", 5000);
+    else app.pocketTip();
+  }
+
+  /** How far the video's got: marks the song the set is on. */
+  function progress(seconds) {
+    if (!set || el.hidden) return;
+    const on = set.show.tracks.findLast((t) => t.at != null && t.at <= seconds + 0.5);
+    const now = on ? songKey(on) : "";
+    if (now === set.now) return;
+    set.now = now;
+    markSong();
+  }
+
+  function markSong() {
+    const here = frontShow();
+    for (const r of el.querySelectorAll(".trk")) {
+      const on = !!set?.now && r.dataset.song === set.now && (view === "songs" || here?.key === set.show.key);
+      r.classList.toggle("now", on);
+      if (on) r.setAttribute("aria-current", "true");
+      else r.removeAttribute("aria-current");
+    }
+  }
+
   function endRun(me) {
     run = null;
     pv.stop();
@@ -816,6 +862,8 @@ export function createDjView(app) {
     const now = app.nowPlaying();
     if (sampling && now.key !== sampling.key) sampling = null;
     if (run && now.key !== run.key) run = null; // you stopped it, or played something else
+    if (set && now.key !== set.key) set = null;
+    markSong();
     for (const c of el.querySelectorAll(".trk .cover")) {
       const state = c.dataset.play === now.key ? now.via : "";
       if ((c.dataset.state || "") === state) continue;
@@ -827,7 +875,7 @@ export function createDjView(app) {
       c.setAttribute("aria-label", `${state ? "Stop" : "Play a preview of"} ${songs.get(c.dataset.play.slice(3))?.title || ""}`);
     }
     const song = now.via && now.via !== "loading" && now.key.startsWith("dj:") ? songs.get(now.key.slice(3)) : null;
-    const on = new Set(now.key.startsWith("show:") ? [now.key.slice(5)] : sampling || run ? [(sampling || run).show.key] : (song?.plays || []).map((p) => p.show.key));
+    const on = new Set(now.key.startsWith("show:") ? [now.key.slice(5)] : sampling || run || set ? [(sampling || run || set).show.key] : (song?.plays || []).map((p) => p.show.key));
     for (const slot of el.querySelectorAll(".slot")) slot.classList.toggle("turning", on.has(slot.dataset.slot));
     const s = frontShow();
     const all = $("[data-act=play-show]");
@@ -844,6 +892,12 @@ export function createDjView(app) {
       const mine = run?.show === s;
       render(through, mine ? (now.via === "loading" ? "Finding…" : "■ Stop") : html`${raw(YOUTUBE_ICON)}Non-stop`);
       through.setAttribute("aria-label", mine ? "Stop" : `Play ${s.name} non-stop, in full, from YouTube`);
+    }
+    const whole = $("[data-act=set]");
+    if (whole && s) {
+      const mine = set?.show.key === s.key; // the show's laid out again when more has been read
+      render(whole, mine ? "■ Stop" : html`${raw(YOUTUBE_ICON)}Play the set`);
+      whole.setAttribute("aria-label", mine ? "Stop" : `Play ${s.name} on YouTube, here`);
     }
   }
 
@@ -888,6 +942,11 @@ export function createDjView(app) {
     }
     const to = hit("[data-goto]");
     if (to) return void goTo(to.dataset.goto, to.dataset.track);
+    const when = hit("[data-set]");
+    if (when) {
+      const show = shows.find((x) => x.key === when.dataset.set);
+      return void (show && playSet(show, Number(when.dataset.into), when.closest(".trk")));
+    }
     const sleeve = hit(".sleeve");
     if (sleeve) { // one at the side comes to the front; the one in front plays
       const show = station.shows.find((s) => s.key === sleeve.parentElement.dataset.slot);
@@ -901,6 +960,7 @@ export function createDjView(app) {
     if (act === "again") return void readAgain();
     if (act === "sample") return void (sampling?.show === s ? app.stopPlaying() : sample(s));
     if (act === "nonstop") return void (run?.show === s ? app.stopPlaying() : playNonstop(s));
+    if (act === "set") return void (set?.show.key === s.key ? app.stopPlaying() : playSet(s));
     if (act === "play-show") return void (app.nowPlaying().key === `show:${s.key}` ? app.stopPlaying() : playShow(s));
     const song = songs.get(hit("[data-song]")?.dataset.song);
     if (!song) return;
@@ -952,5 +1012,5 @@ export function createDjView(app) {
     }
   });
 
-  return { open, playing, ended, nonstop: () => Boolean(run) };
+  return { open, playing, progress, ended, nonstop: () => Boolean(run) };
 }

@@ -93,7 +93,7 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      it's been in, and whether one of your shops has the record. The green button plays a track on Spotify
      (found by its recording's code, ISRC, when NTS gives one, otherwise by name, as its row comes into
      view). The red one means it isn't there, and plays its YouTube video in the app: one listed on a Discogs
-     release the track's on, or, with a free YouTube key from Google (**Settings → YouTube videos**, 100
+     release the track's on, or, with a free YouTube key from Google (**Settings → YouTube**, 100
      searches a day), one the app finds on YouTube itself, which is many more. Once there turns out to be
      none, the button fades and searches YouTube instead. **+** puts the song in one of your Spotify playlists.
      The first time, you pick which (or make a new one); after that one tap adds to the same playlist, and
@@ -118,10 +118,12 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      blocks automated reading.
      **Paste a mix's link** (Mixcloud, SoundCloud, YouTube, NTS or MixesDB) in the same box and the app
      looks for its posted tracklist: on the mix's own page (NTS's tracklist, or a Mixcloud or SoundCloud
-     description) and on MixesDB, which can be searched by a mix's link. It doesn't listen to the mix:
+     description; with a YouTube key, a video's description and comments) and on MixesDB, which can be
+     searched by a mix's link. A Mix Machina set's link counts as its YouTube video's. It doesn't listen to the mix:
      that needs a music recognition service's song library, and they charge. When nobody has posted a
      tracklist it says so and where else to look (photos, Auto Shazam, TrackID.ninja, whose copied lists
-     paste in cleanly). YouTube descriptions and SoundCloud's short share links can't be looked up in full.
+     paste in cleanly). SoundCloud's short share links can't be looked up in full. Leave a YouTube link in the
+     box with a tracklist you paste, and its times play the set (below).
      **Read from photos** reads a typed tracklist in photos, like Luke Una's Instagram carousels: save
      the photos (or screenshot them), tap it and pick them all. Tesseract (vendor/tesseract, about 6 MB,
      loaded the first time) reads them on the phone; coloured ink is faded so handwritten notes drop
@@ -131,6 +133,15 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      day of one of their shows is left out as the same show. Add a DJ by name or by their MixesDB
      category link. A DJ added by name is looked up on NTS too: if they have a show of their own
      there (named after them, or "… w/ Name"), they're followed through it.
+     **YouTube**, with your own free key, adds a DJ's sets from the last 2 years when someone has posted the
+     tracklist in the video's description or a comment (at least 3 lines with times, or a list under a
+     "Tracklist" heading). It's looked up once a day by the DJ's full name (one of the day's 100 searches);
+     a one-word name like Macca finds too many other people, so paste those sets' links. Mixes of a DJ's
+     records by someone else and line-ups that don't say who played what are left out. On the DJs tab,
+     **Play the set** plays it in the app, and a track's time plays the set from there, with the track it's
+     on marked. The app can't work out the songs from the sound: YouTube's rules don't let apps have it, and
+     it doesn't give them its own music credits. What YouTube says is read again or deleted within 30 days,
+     as its rules ask.
      On a shop's page each section's heading stays pinned at the top while you scroll its records.
 4. **Which shop should I go to?** My shops shows how many records from your playlists each shop
    has, with the best bet first, and how many your DJs played ("5 played by your DJs"). It shows the last
@@ -300,7 +311,8 @@ Everything runs in your browser. Your Discogs token and Spotify sign-in are stor
 local storage and sent only to Discogs and Spotify. When you tap a cover, the record's artist and
 title are sent to Deezer's search to find the preview; if Deezer has none, YouTube is asked whether the
 record's videos still play, and plays one in its privacy-enhanced player. Your DJs' shows are read from NTS, Mixcloud and
-Do!! You!!!'s track ID log, which see only which shows or days are asked for. A shop's webshop is read straight from the
+Do!! You!!!'s track ID log, which see only which shows or days are asked for; with a YouTube key, YouTube is
+asked for sets by their names. A shop's webshop is read straight from the
 webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking.
 When you scan a record, the camera's pictures and label photos are read on your phone and never sent anywhere:
@@ -331,14 +343,14 @@ js/ocr.js             reading tracklists and record labels in photos, with Tesse
 js/preview.js         30-second previews from Deezer, and the YouTube player when Deezer has none
 js/pocket.js          pocket mode: a dark screen that stays on while a YouTube song plays
 js/youtube.js         YouTube links from Discogs releases: picking the track's video (pure, tested)
-js/mixlink.js         A mix's posted tracklist from its link: its own page, or MixesDB (tested)
+js/mixlink.js         A mix's posted tracklist from its link: its own page, YouTube's comments, or MixesDB (tested)
 js/crate.js           Your DJs' shows and songs, laid out for the DJs tab (tested)
 js/djview.js          The DJs tab: the dial, the crate, a show's tracks, songs on Spotify
 css/djs.css           Its styles
 js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
-js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, as playlist-like tracks
+js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, and sets on MixesDB and YouTube, as playlist-like tracks (tested)
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
-js/ytsearch.js        finding a song's video on YouTube, with your own key
+js/ytsearch.js        finding a song's video, and a DJ's sets with what's written under them, on YouTube, with your own key
 js/welcome.js         getting a new person going: Home Screen, Spotify, Discogs (partly tested)
 css/welcome.css       its styles
 js/shops.js           shop list, My shops, OpenStreetMap search, linking shops to Discogs or a webshop

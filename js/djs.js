@@ -4,11 +4,13 @@
 // on Mixcloud) has nothing to read: Settings says so. Do!! You!!! posts none either, but its track ID
 // log (doyoutrackid.com) lists every track the station plays, so a show there is a time slot. MixesDB,
 // a wiki of DJ sets' tracklists, adds every DJ's sets by their name (club nights, Essential Mixes,
-// podcasts): see mixesdbSets. For DJs who only post tracklists on Facebook or Instagram (Luke Una), you
+// podcasts): see mixesdbSets. With your own YouTube key, so do the tracklists people post under a DJ's
+// sets on YouTube: see videoTracks. For DJs who only post tracklists on Facebook or Instagram (Luke Una), you
 // paste them, or read them from photos (ocr.js): see parseTracklist.
 
 import { prefs, idb } from "./store.js";
 import { artistParts, normalize } from "./match.js";
+import * as yt from "./ytsearch.js";
 
 /** Followed until you change the list in Settings. */
 export const DEFAULT_DJS = [
@@ -31,10 +33,10 @@ const NTS_PAGE = 12; // NTS gives at most 12 episodes a request
 const REFRESH_MS = 6 * 3600e3; // look for new shows after 6 hours
 const RETRY_MS = 5 * 60e3; // sooner when some couldn't be read
 const RECHECK_EMPTY_MS = 3 * 864e5; // a show's tracklist can go up a few days after it airs
-export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB" };
+export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB", youtube: "YouTube" };
 const MIXESDB = "https://www.mixesdb.com/w/api.php";
 const DETAILS = 2; // bump when saved shows gain details (2: artwork, genres, when a track was played, its ISRC)
-const MIXESDB_YEARS = 2; // what they play now; an older namesake's sets stay out too (there's a drum & bass Macca)
+const SETS_YEARS = 2; // what they play now; an older namesake's sets stay out too (there's a drum & bass Macca)
 
 export function key(dj) {
   return `dj:${dj.source}:${dj.slug.toLowerCase()}`;
@@ -380,7 +382,7 @@ export function mixesdbDate(title) {
  * sets more than two years old. Pure.
  */
 export function mixesdbSets(members, now, n = SHOWS) {
-  const since = now - MIXESDB_YEARS * 365.25 * 864e5;
+  const since = now - SETS_YEARS * 365.25 * 864e5;
   return (members || [])
     .map((p) => ({
       id: `mixesdb:${p.pageid}`, pageid: p.pageid, date: mixesdbDate(p.title),
@@ -456,6 +458,156 @@ async function mixesdbShows(dj, { signal, fresh = false } = {}) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// YouTube: people post what a set played, with its times, in the video's description or a comment, and with
+// your own key (ytsearch.js) the app can read both. It can't listen to the set or read YouTube's own music
+// credits: YouTube's rules don't let apps have a video's sound, and it doesn't give them the credits.
+
+const YT_SETS = 12; // a DJ's videos that are read
+const YT_REFRESH_MS = 864e5; // once a day: it takes one of the day's 100 searches
+const YT_KEEP_MS = 30 * 864e5; // YouTube's rules: what it says is read again or deleted within 30 days
+const MIN_ON_YOUTUBE = 3; // fewer tracks than this are chat
+const CLOCK = String.raw`((?:\d{1,2}:)?\d{1,3}:\d{2})`;
+const STARTS_TIMED = new RegExp(String.raw`^[^\p{L}\d]*(?:\d{1,3}[\s.)\]-]+[^\p{L}\d]*)?${CLOCK}(?![\d:])`, "u"); // "0:00 A – B", "3. [1:02:33] A – B"
+const ENDS_TIMED = new RegExp(String.raw`[\s\-–—@|([]+${CLOCK}[\s)\].]*$`); // "A – B (12:34)"
+const AFTER_TIME = new RegExp(String.raw`^(?:\s*[-–—]\s*${CLOCK})?[\s)\].:|\-–—]+`); // the rest of "[0:00 - 4:20] A – B"
+const LIST_HEADING = /^[^\p{L}\d]*(?:full\s+)?(?:track|set)[\s-]?list(?:ing)?[^\p{L}\d]*$/iu;
+
+/**
+ * The tracks in a video's description or a comment that have a time, which is how people post a set's:
+ * [{artist, title, at (seconds)}], or [] when there are too few to be a tracklist. Lines without a time
+ * don't count, as they're mostly chat and credits ("Camera – Jo Smith"). Pure.
+ */
+export function timedTracks(text) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of joinBroken(String(text || "").split(/\r?\n/))) {
+    const first = STARTS_TIMED.exec(raw);
+    const m = first || ENDS_TIMED.exec(raw);
+    const t = m && trackLine(first ? raw.slice(m[0].length).replace(AFTER_TIME, "") : raw.slice(0, m.index));
+    const k = t && `${t.artist}|${t.title}`.toLowerCase();
+    if (!t || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ ...t, at: m[1].split(":").reduce((s, n) => s * 60 + Number(n), 0) });
+  }
+  if (out.length < MIN_ON_YOUTUBE) return [];
+  if (out.every((t, i) => !i || t.at >= out[i - 1].at)) return out;
+  return out.map(({ at, ...t }) => t); // those are the songs' lengths, or muddled
+}
+
+/** The tracks in a tracklist pasted by hand (see parseTracklist), each with its time when the list gives them. Pure. */
+export function pastedTracks(text) {
+  const at = new Map(timedTracks(text).map((t) => [`${t.artist}|${t.title}`, t.at]));
+  return parseTracklist(text).map((t) => ({ ...t, ...known({ at: at.get(`${t.artist}|${t.title}`) }) }));
+}
+
+/** The tracks under a "Tracklist" heading, times or not, up to the next section. Pure. */
+function headedTracks(text) {
+  const lines = joinBroken(String(text || "").split(/\r?\n/));
+  const start = lines.findIndex((l) => LIST_HEADING.test(l));
+  if (start < 0) return [];
+  const list = [];
+  let gap = false;
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) gap = true;
+    else if (trackLine(line)) {
+      list.push(line);
+      gap = false;
+    } else if (gap && list.length) break;
+  }
+  const tracks = parseTracklist(list.join("\n"));
+  return tracks.length < MIN_ON_YOUTUBE ? [] : tracks;
+}
+
+/** A set's tracks from what's written under its video: {tracks, by}. by: "description", "comment" or "" for none. Pure. */
+export function videoTracks(description, comments = []) {
+  const [timed, headed] = [timedTracks(description), headedTracks(description)];
+  const own = timed.length >= headed.length ? timed : headed;
+  if (own.length) return { tracks: own, by: "description" };
+  const best = comments.map(timedTracks).reduce((a, b) => (b.length > a.length ? b : a), []);
+  return { tracks: best, by: best.length ? "comment" : "" };
+}
+
+/** Whether a DJ's name is enough to search YouTube with. One word isn't: "Macca" is mostly Paul McCartney. Pure. */
+export const searchable = (dj) => normalize(dj.name).includes(" ");
+
+/**
+ * Whether a video is a DJ's own set, going by its title or channel: not a mix of their records by somebody
+ * else ("House Mix ft. Shanti Celeste", "… (Shanti Celeste Remix)"), nor a line-up that doesn't say who
+ * played what. Pure.
+ */
+export function isTheirSet({ title, channel }, name) {
+  const want = ` ${normalize(name)} `;
+  if (` ${normalize(channel)} `.includes(want)) return true;
+  const words = ` ${normalize(title)} `;
+  const at = words.indexOf(want);
+  if (at < 0 || (title || "").split(",").length > 2) return false;
+  return !/ (?:ft|feat|featuring) /.test(words.slice(0, at + 1)) && !/^(?:remix|edit|rework|dub)\b/.test(words.slice(at + want.length));
+}
+
+/** A video (see ytsearch.js) with its tracks: {tracks, by}. Comments are only read when its description has none. */
+async function readVideo(v, signal) {
+  const own = videoTracks(v.description);
+  return own.tracks.length ? own : videoTracks("", await yt.comments(v.id, { signal }));
+}
+
+/** A video by its id, with its tracks: {name, date, seconds, tracks, by}, or null when it's gone. Needs your key. */
+export async function youtubeSet(id, signal) {
+  const [v] = await yt.videos([id], { signal });
+  return v ? { name: v.title, date: tracklistDate(v.title) || v.date, seconds: v.seconds, ...await readVideo(v, signal) } : null;
+}
+
+/** A DJ's sets on YouTube, newest first, as shows. One search, then up to a request a video. */
+async function youtubeRead(dj, signal) {
+  if (!searchable(dj)) return [];
+  const found = await yt.searchSets(dj.name, Date.now() - SETS_YEARS * 365.25 * 864e5, { signal });
+  const ids = found.filter((v) => isTheirSet(v, dj.name)).slice(0, YT_SETS).map((v) => v.id);
+  const sets = ids.length ? await yt.videos(ids, { signal }) : [];
+  const shows = await Promise.all(sets.map(async (v) => ({
+    id: `youtube:${v.id}`, date: tracklistDate(v.title) || v.date, name: v.title, youtube: true, ...known({ art: v.art }),
+    tracks: (await readVideo(v, signal)).tracks,
+  })));
+  return shows.filter((x) => x.tracks.length).sort((a, b) => b.date - a.date);
+}
+
+/** Tracklists you saved from a YouTube link: read again before they're 30 days old, and dropped if they've gone. */
+async function refreshFromYoutube(dj, signal) {
+  const due = (await pastedShows(dj)).filter((x) => x.readAt && Date.now() - x.readAt > YT_KEEP_MS - 5 * 864e5);
+  if (!due.length) return;
+  const now = new Map();
+  for (const x of due) now.set(x.id, await youtubeSet(x.id.replace("mix:youtube:", ""), signal));
+  const shows = (await pastedShows(dj)).filter((x) => !now.has(x.id) || now.get(x.id)?.tracks.length)
+    .map((x) => (now.has(x.id) ? { ...x, tracks: now.get(x.id).tracks, readAt: Date.now() } : x));
+  await idb.set(`${key(dj)}:pasted`, shows);
+}
+
+/** What's saved of a DJ's YouTube sets: {at, readAt, shows, error}, or null with none, no key, or when it's too old to keep. */
+async function youtubeSaved(dj) {
+  const k = `${key(dj)}:youtube`;
+  const saved = await idb.get(k).catch(() => null);
+  if (saved && yt.hasKey() && Date.now() - saved.readAt < YT_KEEP_MS) return saved;
+  if (saved) await idb.del(k).catch(() => {});
+  return null;
+}
+
+/** A DJ's YouTube sets, read once a day (fresh: again after an hour), or null without a key. */
+async function youtubeShows(dj, { signal, fresh = false } = {}) {
+  const saved = await youtubeSaved(dj);
+  if (!yt.hasKey()) return null;
+  if (saved && Date.now() - saved.at < (fresh ? 3600e3 : YT_REFRESH_MS)) return saved;
+  const now = Date.now();
+  let out;
+  try {
+    await refreshFromYoutube(dj, signal);
+    out = { at: now, readAt: now, shows: await youtubeRead(dj, signal) };
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    out = { readAt: now, shows: [], ...saved, at: now - YT_REFRESH_MS + 3600e3, error: err.message }; // try again in an hour
+  }
+  await idb.set(`${key(dj)}:youtube`, out).catch(() => {});
+  return out;
+}
+
 async function episodesOf(dj, signal) {
   if (dj.source === "pasted") return [];
   if (dj.source === "trackid") return TRACKID_SHOWS[dj.slug] ? trackidEpisodes(TRACKID_SHOWS[dj.slug], Date.now()) : [];
@@ -499,13 +651,8 @@ function pastedShows(dj) {
     .catch(() => []);
 }
 
-/**
- * Whether two tracklists are of the same show: on the same day (in London), or within a week and with half
- * their tracks the same, as MixesDB sometimes dates a show when it was recorded. Pure.
- */
-export function sameShow(a, b) {
-  if (londonTime(a.date).day === londonTime(b.date).day) return true;
-  if (Math.abs(a.date - b.date) > 7 * 864e5) return false;
+/** Whether two tracklists share at least half their tracks (and three). */
+function sameTracks(a, b) {
   const names = (x) => new Set(x.tracks.map((t) => `${normalize(t.artist)}|${normalize(t.title)}`));
   const [mine, theirs] = [names(a), names(b)];
   const shared = [...mine].filter((k) => theirs.has(k)).length;
@@ -513,25 +660,44 @@ export function sameShow(a, b) {
 }
 
 /**
- * A DJ's shows with their MixesDB sets and what you pasted added. A set that's one of their shows (or a mix
- * you added by its link) is left out: MixesDB lists NTS shows too. mixesdb says what MixesDB had: their
- * category's name, "" when it has none, missing when it hasn't been checked yet.
+ * Whether two tracklists are of the same show: on the same day (in London), or within a week and with half
+ * their tracks the same, as MixesDB sometimes dates a show when it was recorded. Pure.
  */
-async function withExtras(dj, data, mx) {
+export function sameShow(a, b) {
+  if (londonTime(a.date).day === londonTime(b.date).day) return true;
+  return Math.abs(a.date - b.date) <= 7 * 864e5 && sameTracks(a, b);
+}
+
+/**
+ * A DJ's shows with their MixesDB and YouTube sets and what you pasted added. A set that's one of their shows
+ * (or a mix you added by its link) is left out: MixesDB lists NTS shows too. A video's date is when it was
+ * put up, so only its tracks say whether it's one of the others. mixesdb says what MixesDB had: their
+ * category's name, "" when it has none, missing when it hasn't been checked yet. youtube says whether YouTube
+ * was read: "read", why it couldn't be, or missing when it hasn't been (or there's no key).
+ */
+async function withExtras(dj, data, mx, tube) {
   const pasted = await pastedShows(dj);
   const theirs = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
   const sets = (mx?.shows || []).filter((x) => !theirs.some((show) => sameShow(x, show)));
-  if (!pasted.length && !mx) return data;
-  return { at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...pasted], mixesdb: mx ? mx.category || "" : undefined };
+  const videos = [];
+  for (const x of tube?.shows || []) {
+    if (![...theirs, ...sets, ...videos].some((show) => show.id === `mix:${x.id}` || sameTracks(x, show))) videos.push(x);
+  }
+  if (!pasted.length && !mx && !tube) return data;
+  return {
+    at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...videos, ...pasted],
+    mixesdb: mx ? mx.category || "" : undefined, youtube: tube ? tube.error || "read" : undefined,
+  };
 }
 
 /**
  * Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. One read from
- * a mix's link has the mix's name and an id, so saving the same mix again replaces it.
+ * a mix's link has the mix's name and an id, so saving the same mix again replaces it. readAt: when it was
+ * read, for one from YouTube (see refreshFromYoutube).
  */
-export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist", url } = {}) {
+export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist", url, readAt } = {}) {
   const shows = (await pastedShows(dj)).filter((x) => x.id !== id);
-  shows.push({ id, date, name, tracks, pasted: true, ...known({ url }) });
+  shows.push({ id, date, name, tracks, pasted: true, ...known({ url, readAt }) });
   await idb.set(`${key(dj)}:pasted`, shows);
 }
 
@@ -542,14 +708,14 @@ export function forgetPasted(dj) {
 export async function load(dj, opts = {}) {
   const k = key(dj);
   if (!loading.has(k)) {
-    loading.set(k, Promise.allSettled([loadNow(dj, opts), mixesdbShows(dj, opts)]).finally(() => loading.delete(k)));
+    loading.set(k, Promise.allSettled([loadNow(dj, opts), mixesdbShows(dj, opts), youtubeShows(dj, opts)]).finally(() => loading.delete(k)));
   }
-  const [main, mx] = await loading.get(k);
+  const [main, mx, tube] = await loading.get(k);
   let data;
   if (main.status === "fulfilled") data = main.value;
   else if (main.reason?.name === "AbortError") throw main.reason;
-  else data = { at: 0, shows: [], error: main.reason?.message || "Couldn't read it." }; // MixesDB and what you pasted still count
-  return withExtras(dj, data, mx.status === "fulfilled" ? mx.value : null);
+  else data = { at: 0, shows: [], error: main.reason?.message || "Couldn't read it." }; // the others and what you pasted still count
+  return withExtras(dj, data, mx.value || null, tube.value || null);
 }
 
 async function loadNow(dj, { signal, fresh = false } = {}) {
@@ -589,12 +755,15 @@ async function loadNow(dj, { signal, fresh = false } = {}) {
 
 /** What's saved, without reading anything. */
 export async function saved(dj) {
-  const [data, mx] = await Promise.all([idb.get(key(dj)).catch(() => null), idb.get(`${key(dj)}:mixesdb`).catch(() => null)]);
-  return withExtras(dj, data, mx);
+  const [data, mx, tube] = await Promise.all([
+    idb.get(key(dj)).catch(() => null), idb.get(`${key(dj)}:mixesdb`).catch(() => null), youtubeSaved(dj),
+  ]);
+  return withExtras(dj, data, mx, tube);
 }
 
 export function forget(dj) {
-  return Promise.all([idb.del(key(dj)).catch(() => {}), idb.del(`${key(dj)}:mixesdb`).catch(() => {}), forgetPasted(dj)]);
+  const saved = [key(dj), `${key(dj)}:mixesdb`, `${key(dj)}:youtube`];
+  return Promise.all([...saved.map((k) => idb.del(k).catch(() => {})), forgetPasted(dj)]);
 }
 
 /**

@@ -18,7 +18,7 @@ import {
 import { prefs, idb } from "./store.js";
 import { searchUrl as youtubeSearchUrl, watchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
-import { mixLink, readMix } from "./mixlink.js";
+import { mixLink, readMix, pastedSet } from "./mixlink.js";
 import { createDjView } from "./djview.js";
 import { createAdder } from "./playlists.js";
 import { createScanView, SCAN_ICON } from "./scanview.js";
@@ -378,7 +378,8 @@ async function renderAccounts(el) {
         <h2>DJs you follow</h2>
         <p class="muted small">Everything they played is on the <b>DJs</b> tab, show by show. Records of theirs show on a shop's page too, under <b>Played by your DJs</b>.
           The tracks come from NTS, Mixcloud, Do!! You!!!'s track ID log and MixesDB, checked for new shows every 6 hours.
-          Type a DJ's name and the app finds their NTS show and MixesDB sets. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
+          Type a DJ's name and the app finds their NTS show and MixesDB sets. With a YouTube key (below), it also finds their sets on YouTube and reads
+          the tracklists people post under them, once a day. If a DJ only posts tracklists on Facebook or Instagram, paste the post under their
           name, or read the photos of it.</p>
         <div id="dj-list"></div>
         <form class="row" data-form="dj">
@@ -388,10 +389,12 @@ async function renderAccounts(el) {
         </form>
       </section>
       <section class="card-block" id="youtube">
-        <h2>YouTube videos</h2>
-        ${yt.hasKey() ? html`<p>Connected. Tracks that aren't on Spotify play their YouTube video in the app, up to 100 new ones a day.</p>
+        <h2>YouTube</h2>
+        ${yt.hasKey() ? html`<p>Connected. Your DJs' sets on YouTube are on the <b>DJs</b> tab when someone has posted the tracklist in the description or a comment: tap
+            a track's time to hear it in the set. Tracks that aren't on Spotify play their YouTube video in the app, up to 100 new ones a day.</p>
           <button class="link" data-act="yt-out" type="button">Remove YouTube key</button>`
-          : html`<p>Optional. Tracks that aren't on Spotify play their YouTube video here, when Discogs lists one. With a free key from Google, the app can search YouTube itself and find many more:</p>
+          : html`<p>Optional. Tracks that aren't on Spotify play their YouTube video here, when Discogs lists one. With a free key from Google, the app can search YouTube itself and find many more,
+            and your DJs' sets with the tracklists people post under them:</p>
           <ol class="howto">
             <li>Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API</a>, sign in with Google, make a project if it asks, and tap <b>Enable</b>.</li>
             <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, then <b>Create credentials</b> → <b>API key</b>. If it asks what the key is for, choose <b>YouTube Data API v3</b>.</li>
@@ -554,8 +557,10 @@ function djStatus(dj, data) {
   const where = djs.SOURCE_NAMES[dj.source] || dj.source;
   if (!data) return "Reading their shows…";
   const shows = data.shows || [];
-  const read = shows.filter((s) => !s.pasted && !s.mixesdb && s.tracks.length);
+  const theirs = shows.filter((s) => !s.pasted && !s.mixesdb && !s.youtube);
+  const read = theirs.filter((s) => s.tracks.length);
   const mixes = shows.filter((s) => s.mixesdb && s.tracks.length);
+  const videos = shows.filter((s) => s.youtube);
   const pasted = shows.filter((s) => s.pasted);
   const count = (list) => list.reduce((n, s) => n + s.tracks.length, 0);
   const parts = [];
@@ -564,15 +569,19 @@ function djStatus(dj, data) {
       data.error ? " · couldn't check for new shows" : ""}`);
   } else if (dj.source !== "pasted") {
     parts.push(data.error ? `Couldn't read it: ${data.error}`
-      : shows.some((s) => !s.pasted && !s.mixesdb) ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
+      : theirs.length ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
   }
   if (mixes.length) {
     parts.push(`MixesDB: ${plural(count(mixes), "track")} from ${plural(mixes.length, "set")}, latest ${shortDate(Math.max(...mixes.map((s) => s.date)))}`);
   } else if (data.mixesdb !== undefined && dj.source === "pasted") {
     parts.push(data.mixesdb ? "No sets from the last 2 years on MixesDB" : "Not on MixesDB");
   }
+  if (videos.length) {
+    parts.push(`YouTube: ${plural(count(videos), "track")} from ${plural(videos.length, "set")}, latest ${shortDate(Math.max(...videos.map((s) => s.date)))}`);
+  } else if (data.youtube && !djs.searchable(dj)) parts.push("Too common a name to search YouTube for: paste a set's link instead");
+  else if (data.youtube) parts.push(data.youtube === "read" ? "No YouTube sets with a tracklist" : "Couldn't check YouTube");
   if (pasted.length) parts.push(`${plural(count(pasted), "track")} pasted, from ${plural(pasted.length, "tracklist")}`);
-  else if (dj.source === "pasted" && !mixes.length) parts.push("Paste a tracklist to start");
+  else if (dj.source === "pasted" && !mixes.length && !videos.length) parts.push("Paste a tracklist to start");
   return parts.join(" · ");
 }
 
@@ -637,7 +646,7 @@ function pasted(form) {
   const mix = pasteMix.get(form);
   const theirs = new Map(mix?.tracks.map((t) => [trackText(t), t]));
   const lines = text.split(/\r?\n/).map((line) => line.trim());
-  if (!lines.some((line) => theirs.has(line))) return { tracks: djs.parseTracklist(text), mix: null };
+  if (!lines.some((line) => theirs.has(line))) return { tracks: djs.pastedTracks(text), mix: null };
   const tracks = new Map(lines.flatMap((line) => (theirs.has(line) ? [theirs.get(line)] : djs.parseTracklist(line)))
     .map((t) => [trackText(t).toLowerCase(), t]));
   return { tracks: [...tracks.values()], mix };
@@ -684,10 +693,12 @@ async function readMixLink(form, link) {
     return;
   }
   const hours = mix.seconds > 7200 ? `, and this one's ${Math.floor(mix.seconds / 3600)} h ${Math.round(mix.seconds % 3600 / 60)} min` : "";
-  render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""} where the app can read it. If it's in a photo, use
+  const unread = link.site === "youtube" && !yt.hasKey() ? html` With a free YouTube key (<b>YouTube</b>, below) it can look in the
+    video's description and comments too.` : "";
+  render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""} where the app can read it.${unread} If it's in a photo, use
     <b>Read from photos</b>. Or have the mix listened to: play it with <b>Auto Shazam</b> on, or try
     <a href="https://trackid.ninja/" target="_blank" rel="noopener">TrackID.ninja</a> (free for 2 hours of mixes a month${hours}),
-    then paste what it finds here.`);
+    then paste what it finds here.${link.site === "youtube" ? " Keep the link in the box with it, and tapping a track's time plays the set from there." : ""}`);
 }
 
 async function savePaste(e) {
@@ -701,7 +712,7 @@ async function savePaste(e) {
   try {
     const now = Date.now();
     await djs.addPasted(dj, tracks, now, mix?.date || djs.tracklistDate(form.elements.text.value, now) || now,
-      mix ? { id: mix.id, name: mix.name || undefined, url: mix.url } : {});
+      mix ? { id: mix.id, name: mix.name || undefined, url: mix.url, readAt: mix.readAt } : await pastedSet(form.elements.text.value) || {});
     toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
   } catch (err) {
     toast("Couldn't save them on this phone.");
@@ -1480,7 +1491,8 @@ pv.listen({
     if (failed) toast("The preview stopped. Check your connection.");
     return false;
   },
-  onProgress: (share) => {
+  onProgress: (share, seconds) => {
+    if (seconds != null) djView.progress(seconds);
     const cover = document.querySelector(`.cover[data-play="${CSS.escape(nowPlaying.key)}"]`);
     cover?.style.setProperty("--played", share.toFixed(3));
   },

@@ -87,6 +87,20 @@ export function foundVideos(body) {
     .map((x) => ({ id: x.id.videoId, title: plain(x.snippet?.title), channel: plain(x.snippet?.channelTitle) }));
 }
 
+/** YouTube's length of a video in seconds: "PT1H2M3S" -> 3723. */
+function isoSeconds(text) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(text || "");
+  return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : 0;
+}
+
+/** What YouTube says about videos -> [{id, title, channel, date (ms), description, seconds, art}]. */
+export function videoDetails(body) {
+  return (body?.items || []).filter((x) => x?.id && x.snippet).map(({ id, snippet: s, contentDetails }) => ({
+    id, title: (s.title || "").trim(), channel: s.channelTitle || "", date: Date.parse(s.publishedAt) || 0,
+    description: s.description || "", seconds: isoSeconds(contentDetails?.duration), art: s.thumbnails?.medium?.url || "",
+  }));
+}
+
 const OTHER_TAKES = ["remix", "live", "cover", "karaoke", "reaction", "slowed", "sped up", "instrumental", "tutorial", "edit", "dub"];
 
 /**
@@ -111,10 +125,11 @@ export function pickVideo(videos, { song, artist }) {
   return fits.length ? { id: fits[0].v.id, title: fits[0].v.title, duration: 0, exact: true } : null;
 }
 
-/** The player's address: YouTube's privacy-enhanced embed, playing straight away where the phone lets it, or waiting (autoplay: false). */
-export function embedUrl(id, origin = "", { autoplay = true } = {}) {
+/** The player's address: YouTube's privacy-enhanced embed, playing straight away where the phone lets it, or waiting (autoplay: false). start: seconds in. */
+export function embedUrl(id, origin = "", { autoplay = true, start = 0 } = {}) {
   const q = new URLSearchParams({ autoplay: autoplay ? "1" : "0", playsinline: "1", rel: "0", enablejsapi: "1" });
   if (origin) q.set("origin", origin);
+  if (start >= 1) q.set("start", String(Math.floor(start)));
   return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?${q}`;
 }
 
