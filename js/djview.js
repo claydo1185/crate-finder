@@ -510,6 +510,7 @@ export function createDjView(app) {
   const found = new Map(); // song key -> {id, name, image}, or null when Spotify hasn't got it
   const noVideo = new Set(); // songs that turned out to have no video to play here
   const wanted = new Set(); // songs in view that haven't been looked up
+  const failures = new Map(); // song key -> times asking Spotify failed in a row
   let looking = 0;
   let pausedUntil = 0;
 
@@ -559,14 +560,22 @@ export function createDjView(app) {
       const [k] = wanted;
       wanted.delete(k);
       looking += 1;
-      lookUp(songs.get(k)).catch((err) => {
-        if (err.needsLogin) pausedUntil = Infinity;
-        else if (err.status === 429) { // Spotify wants a rest: the buttons search for the song until then
-          const rest = Math.max(err.retryAfter || 0, 5) * 1000;
-          pausedUntil = Date.now() + rest;
-          wanted.add(k);
-          if (rest < 120e3) setTimeout(lookForWanted, rest + 50);
+      lookUp(songs.get(k)).then(() => failures.delete(k), (err) => {
+        if (err.needsLogin && !sp.isSignedIn()) { // signed out: nothing to ask until you connect again
+          pausedUntil = Infinity;
+          return;
         }
+        // Spotify wants a rest, or couldn't be reached (a weak signal, a sign-in still being renewed):
+        // the buttons search for the song until it's asked again.
+        const tries = (failures.get(k) || 0) + 1;
+        failures.set(k, tries);
+        const rest = err.status === 429 ? Math.max(err.retryAfter || 0, 5) * 1000 : Math.min(5000 * 2 ** tries, 120e3);
+        if (err.status === 429 || err.needsLogin) pausedUntil = Date.now() + rest;
+        if (tries > 6 && err.status !== 429) return; // it keeps failing: leave it to the button
+        setTimeout(() => {
+          if (!found.has(k)) wanted.add(k);
+          lookForWanted();
+        }, rest + 50);
       }).finally(() => {
         looking -= 1;
         lookForWanted();

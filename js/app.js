@@ -1624,10 +1624,10 @@ const spotifyKey = (t) => JSON.stringify([t.song, t.songArtists, t.title, t.arti
 /** The song a play target has on Spotify: null when it isn't there, undefined until it's been looked up. */
 const spotifySong = (t) => (t.id ? { id: t.id, name: t.name || t.song, album: "" } : spotifySongs.get(spotifyKey(t))?.song);
 
-/** Look the song up, once. Resolves to it, or null when it isn't there or Spotify can't be asked. */
+/** Look the song up, once. Resolves to it, null when it isn't there, or undefined when Spotify couldn't be asked. */
 function findOnSpotify(t) {
   if (t.id) return Promise.resolve(spotifySong(t));
-  if (!sp.isSignedIn()) return Promise.resolve(null);
+  if (!sp.isSignedIn()) return Promise.resolve(undefined);
   const key = spotifyKey(t);
   let hit = spotifySongs.get(key);
   if (!hit) {
@@ -1635,7 +1635,7 @@ function findOnSpotify(t) {
     const asked = { song: t.song, title: t.title, artist: t.song && t.songArtists?.length ? t.songArtists : t.artist };
     hit.job = sp.findSong(asked).then((song) => (hit.song = song), () => {
       spotifySongs.delete(key); // ask again next time
-      return null;
+      return undefined;
     });
   }
   return hit.job;
@@ -1659,13 +1659,13 @@ async function playOnSpotify(key, target) {
       openOut(link.href);
       return true;
     }
-    toast(song ? `“${song.name}” is on Spotify.` : "Couldn't find this one on Spotify.", 8000, link);
+    toast(song ? `“${song.name}” is on Spotify.` : song === null ? "Couldn't find this one on Spotify." : "Search for it on Spotify.", 8000, link);
     return false;
   };
   let song = spotifySong(target);
   if (song === undefined) { // tapped before it was found
     toast("Finding it on Spotify…", 5000);
-    song = await Promise.race([findOnSpotify(target), new Promise((ok) => setTimeout(ok, 4000, null))]);
+    song = await Promise.race([findOnSpotify(target), new Promise((ok) => setTimeout(ok, 4000, undefined))]);
     $("#toast").hidden = true;
   }
   if (!sp.isSignedIn() || !sp.canPlay() || prefs.get("spotifyNoPremium")) {
@@ -1679,8 +1679,8 @@ async function playOnSpotify(key, target) {
   const link = spotifyLink(target);
   try {
     song ||= target.fallback?.id ? target.fallback : null; // another song of theirs, from your playlists
-    if (!song) {
-      toast("Couldn't find this record on Spotify.", 6000, link);
+    if (!song) { // null: Spotify hasn't got it; undefined: Spotify couldn't be asked just now
+      toast(song === null ? "Couldn't find this record on Spotify." : "Spotify didn't answer in time. Search for it there instead.", 6000, link);
       return;
     }
     if (await sp.play(`spotify:track:${song.id}`, song.album)) {

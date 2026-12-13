@@ -1,6 +1,6 @@
 // Spotify sign-in (PKCE, no secret needed) and reading your playlists.
 import { idb, prefs } from "./store.js";
-import { cleanDiscogsArtist, cleanTitle, pickSpotifySong } from "./match.js";
+import { artistParts, cleanDiscogsArtist, cleanTitle, pickSpotifySong } from "./match.js";
 
 export const CLIENT_ID = "9cc402b0f9b44ce9ab4c73498deffad6";
 // Reading your playlists, playing a record's song on your Spotify app, and adding a song to a playlist when you tap +.
@@ -189,8 +189,13 @@ export async function findSong({ song = "", title = "", artist = "" }, opts = {}
     const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`, opts);
     return pickSpotifySong(body?.tracks?.items, { ...want, artist });
   };
+  // "FOLD & Cu.Rve", "Run DMC vs Jason Nevins": each name, without the words and signs between them, which
+  // can throw Spotify's search; then only the first name, should that find nothing.
+  const names = artistParts(by).slice(1);
+  const everyone = names.join(" ") || by;
   const named = async (name) => {
-    const hit = await look(`${plain(name)} ${by}`, { song: name });
+    let hit = await look(`${plain(name)} ${everyone}`, { song: name });
+    if (!hit && names.length > 1) hit = await look(`${plain(name)} ${names[0]}`, { song: name });
     return hit && { ...hit, album: "" };
   };
   if (song) {
