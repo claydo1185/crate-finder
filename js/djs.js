@@ -252,6 +252,33 @@ const NOT_TRACKS = /^(?:track ?list(?:ing)?|playlist|mixed|presented|hosted|prod
 /** Whether a track has a name: not "ID - ID" or NTS's "Unknown Artist - Unknown Track". */
 export const isNamed = (t) => !UNKNOWN.test(t.artist) && !UNKNOWN.test(t.title);
 
+const opened = (line) => (line.match(/[([]/g) || []).length - (line.match(/[)\]]/g) || []).length;
+
+/**
+ * Lines put back together where a bracket was broken across them, as posts often wrap:
+ * "Massimo Lippoli - Let It Ride (Dario D'Attis" + "Remix)".
+ */
+function joinBroken(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    while (opened(line) > 0 && i + 1 < lines.length && lines[i + 1].trim() && opened(lines[i + 1]) < 0) line += ` ${lines[++i].trim()}`;
+    out.push(line);
+  }
+  return out;
+}
+
+/** "Tracklights EP — (Crackazat": a bracket that's never closed, and the dash before it, left off. */
+function unbroken(title) {
+  let t = title;
+  while (opened(t) > 0) {
+    const at = Math.max(t.lastIndexOf("("), t.lastIndexOf("["));
+    if (at < 0) break;
+    t = t.slice(0, at);
+  }
+  return t.replace(/[\s\-–—,;:]+$/, "").trim() || title;
+}
+
 /** One line of a pasted tracklist as {artist, title}, or null when it isn't a track. */
 function trackLine(raw) {
   let line = raw.replace(EMOJI, " ").replace(/\s+/g, " ").replace(PLAYED_ON, "").trim();
@@ -275,7 +302,7 @@ function trackLine(raw) {
     artist = line.slice(by + 4);
   }
   artist = artist.replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
-  title = title.replace(/\s*\[[^\]]*\]\s*$/, "") // a label at the end: "[Rush Hour]"
+  title = unbroken(title).replace(/\s*\[[^\]]*\]\s*$/, "") // a label at the end: "[Rush Hour]"
     .replace(/[\s,;:]+$/, "") // "Tiki Tiki Donga, respect to Rick" read as far as the comma
     .replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
   // A sentence with a dash in it isn't a track: "My latest show is up on Worldwide FM - listen back…"
@@ -291,7 +318,7 @@ function trackLine(raw) {
 export function parseTracklist(text) {
   const seen = new Set();
   const out = [];
-  for (const raw of (text || "").split(/\r?\n/)) {
+  for (const raw of joinBroken((text || "").split(/\r?\n/))) {
     const t = trackLine(raw);
     const k = t && `${t.artist}|${t.title}`.toLowerCase();
     if (!t || seen.has(k)) continue;
@@ -466,7 +493,10 @@ const loading = new Map(); // DJ key -> the read under way, so two screens askin
 
 /** Tracklists you've pasted for a DJ: shows like the others, marked pasted. */
 function pastedShows(dj) {
-  return idb.get(`${key(dj)}:pasted`).then((shows) => shows || []).catch(() => []);
+  // Titles cut off mid-bracket, pasted before those were mended (see unbroken), read as mended.
+  const mend = (t) => (t.title && opened(t.title) > 0 ? { ...t, title: unbroken(t.title) } : t);
+  return idb.get(`${key(dj)}:pasted`).then((shows) => (shows || []).map((x) => ({ ...x, tracks: (x.tracks || []).map(mend) })))
+    .catch(() => []);
 }
 
 /**

@@ -124,9 +124,14 @@ export async function api(pathOrUrl, { method = "GET", body, patient = true } = 
     if (body) headers["Content-Type"] = "application/json";
     const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (res.status === 401 && attempt === 0) continue;
-    if (res.status === 429 && patient && attempt < 4) {
-      await sleep((Number(res.headers.get("Retry-After")) || 3) * 1000);
-      continue;
+    if (res.status === 429) {
+      const wait = Number(res.headers.get("Retry-After")) || 3;
+      // A long rest is kept, so searches wait it out instead of making it longer (see findSong).
+      if (wait > 10) prefs.set("spotifyRestUntil", Math.max(prefs.get("spotifyRestUntil") || 0, Date.now() + wait * 1000));
+      else if (patient && attempt < 4) {
+        await sleep(wait * 1000);
+        continue;
+      }
     }
     if (res.status >= 500 && attempt < 2) {
       await sleep(1500);
@@ -177,12 +182,21 @@ export async function pause() {
   await api("/me/player/pause", { method: "PUT" });
 }
 
+/** Throws, as a 429 does, while a rest Spotify asked for lasts: asking before then only makes it longer. */
+function notResting() {
+  const rest = (prefs.get("spotifyRestUntil") || 0) - Date.now();
+  if (rest <= 0) return;
+  const at = new Date(Date.now() + rest).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  throw Object.assign(new Error(`Spotify has asked Crate Finder to slow down until ${at}.`), { status: 429, retryAfter: Math.ceil(rest / 1000) });
+}
+
 /**
  * A song on Spotify: the song given, or else one from the record (title), as {id, name, album} (album:
  * the record's uri, when it was found by its title). null when Spotify hasn't got it. artist: a name
  * or a list of names.
  */
 export async function findSong({ song = "", title = "", artist = "" }, opts = {}) {
+  notResting();
   const plain = (text) => text.replace(/[":]/g, " ").trim();
   const by = plain(cleanDiscogsArtist([].concat(artist).filter(Boolean)[0]));
   const look = async (q, want) => {
@@ -217,6 +231,7 @@ export async function findSong({ song = "", title = "", artist = "" }, opts = {}
  */
 export async function findTrack({ isrc = "", song, artist }) {
   const quick = { patient: false };
+  notResting();
   if (isrc) {
     const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(`isrc:${isrc}`)}`, quick);
     const items = (body?.tracks?.items || []).filter(Boolean);

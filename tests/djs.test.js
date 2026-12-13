@@ -188,6 +188,14 @@ test("a pasted post's tracks: any dash or \"by\", without numbers, times, bullet
   assert.deepEqual(parseTracklist(null), []);
 });
 
+test("parseTracklist mends a bracket broken across lines, or never closed", () => {
+  assert.deepEqual(parseTracklist("Michel De Hey - Tracklights EP — (Crackazat\nRemix)\nMassimo Lippoli - Let It Ride (Dario D'Attis\nKerri Chandler - Rain"), [
+    { artist: "Michel De Hey", title: "Tracklights EP — (Crackazat Remix)" },
+    { artist: "Massimo Lippoli", title: "Let It Ride" },
+    { artist: "Kerri Chandler", title: "Rain" },
+  ]);
+});
+
 test("a DJ by name, for pasting their tracklists", () => {
   assert.deepEqual(fromName("  Luke   Una "), { source: "pasted", slug: "luke-una", name: "Luke Una" });
   assert.deepEqual(fromName("Bëar Winder"), { source: "pasted", slug: "bear-winder", name: "Bëar Winder" });

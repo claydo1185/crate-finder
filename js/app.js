@@ -1680,7 +1680,7 @@ async function playOnSpotify(key, target) {
   try {
     song ||= target.fallback?.id ? target.fallback : null; // another song of theirs, from your playlists
     if (!song) { // null: Spotify hasn't got it; undefined: Spotify couldn't be asked just now
-      toast(song === null ? "Couldn't find this record on Spotify." : "Spotify didn't answer in time. Search for it there instead.", 6000, link);
+      toast(song === null ? "Couldn't find this record on Spotify." : "Couldn't ask Spotify just now. Search for it there instead.", 6000, link);
       return;
     }
     if (await sp.play(`spotify:track:${song.id}`, song.album)) {

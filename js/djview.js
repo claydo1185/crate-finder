@@ -539,24 +539,63 @@ export function createDjView(app) {
   }
   const watchRows = (box) => box.querySelectorAll("[data-song]").forEach(watchRow);
 
-  /** A song on Spotify: {id, name, image}, or null when it isn't there. Kept on the phone. */
-  async function lookUp(song) {
-    if (found.has(song.key)) return found.get(song.key);
-    const k = `song:${song.key}`;
-    const saved = await idb.get(k).catch(() => null);
-    let hit = saved?.hit ?? null;
-    if (!saved || Date.now() - saved.at > (saved.hit ? KEEP_FOUND : KEEP_MISSING)) {
-      const track = await sp.findTrack({ isrc: song.isrc, song: song.title, artist: credits(song.artist) });
-      hit = track && { id: track.id, name: track.name, image: track.image };
-      await idb.set(k, { at: Date.now(), hit }).catch(() => {});
-    }
+  /** What's kept on the phone about a song: its hit, or undefined when it's not known or too old to trust. */
+  async function saved(song) {
+    const kept = await idb.get(`song:${song.key}`).catch(() => null);
+    if (!kept || Date.now() - kept.at > (kept.hit ? KEEP_FOUND : KEEP_MISSING)) return undefined;
+    return kept.hit ?? null;
+  }
+
+  function learnt(song, hit) {
     found.set(song.key, hit);
     for (const r of el.querySelectorAll(`[data-song="${CSS.escape(song.key)}"]`)) decorate(r);
     return hit;
   }
 
+  /** A song on Spotify: {id, name, image}, or null when it isn't there. Kept on the phone. */
+  async function lookUp(song) {
+    if (found.has(song.key)) return found.get(song.key);
+    const kept = await saved(song);
+    if (kept !== undefined) return learnt(song, kept);
+    const track = await sp.findTrack({ isrc: song.isrc, song: song.title, artist: credits(song.artist) });
+    const hit = track && { id: track.id, name: track.name, image: track.image };
+    await idb.set(`song:${song.key}`, { at: Date.now(), hit }).catch(() => {});
+    return learnt(song, hit);
+  }
+
+  // When Spotify asks for a rest it's kept to, even after the app is closed: asking again before then
+  // only makes the rest longer.
+  const restUntil = () => Math.max(pausedUntil, prefs.get("spotifyRestUntil") || 0);
+  let restTimer = 0;
+  let restSaid = 0;
+
+  /** Say once why songs aren't being found, when the rest is long enough to notice. */
+  function sayResting() {
+    const until = restUntil();
+    if (!Number.isFinite(until) || until - Date.now() < 60e3 || restSaid === until || el.hidden) return;
+    restSaid = until;
+    const at = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    app.toast(`Spotify has asked Crate Finder to slow down, so songs will be looked for again from ${at}. Tapping a song still searches Spotify for it.`, 9000);
+  }
+
   async function lookForWanted() {
-    while (looking < 3 && wanted.size && Date.now() >= pausedUntil && !el.hidden) {
+    if (el.hidden || !wanted.size) return;
+    if (Date.now() < restUntil()) {
+      // Resting: what's kept on the phone still shows; the rest waits.
+      for (const k of [...wanted]) {
+        const song = songs.get(k);
+        const kept = song && !found.has(k) ? await saved(song) : undefined;
+        if (kept !== undefined) {
+          wanted.delete(k);
+          learnt(song, kept);
+        }
+      }
+      sayResting();
+      clearTimeout(restTimer);
+      if (restUntil() !== Infinity) restTimer = setTimeout(lookForWanted, restUntil() - Date.now() + 50);
+      return;
+    }
+    while (looking < 2 && wanted.size && Date.now() >= restUntil() && !el.hidden) {
       const [k] = wanted;
       wanted.delete(k);
       looking += 1;
@@ -570,9 +609,11 @@ export function createDjView(app) {
         const tries = (failures.get(k) || 0) + 1;
         failures.set(k, tries);
         const rest = err.status === 429 ? Math.max(err.retryAfter || 0, 5) * 1000 : Math.min(5000 * 2 ** tries, 120e3);
-        if (err.status === 429 || err.needsLogin) pausedUntil = Date.now() + rest;
+        if (err.status === 429) prefs.set("spotifyRestUntil", Math.max(prefs.get("spotifyRestUntil") || 0, Date.now() + rest));
+        else if (err.needsLogin) pausedUntil = Date.now() + rest;
         if (tries > 6 && err.status !== 429) return; // it keeps failing: leave it to the button
-        setTimeout(() => {
+        if (err.status === 429) wanted.add(k); // asked again once the rest is over
+        else setTimeout(() => {
           if (!found.has(k)) wanted.add(k);
           lookForWanted();
         }, rest + 50);
