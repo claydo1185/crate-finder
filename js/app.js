@@ -408,7 +408,7 @@ async function renderAccounts(el) {
           (prefs.get("spotifyRestUntil") || 0) > Date.now() ? ` Spotify has asked for a rest until ${new Date(prefs.get("spotifyRestUntil")).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
         <ol class="small">${sp.recentSearches().map((x) => html`<li><b>${x.q}</b><br>${new Date(x.at).toLocaleTimeString()} · ${
           x.status === 200 ? `${x.count} results${x.hit ? `, picked “${x.hit}”` : ", none picked"}${x.top?.length ? `: ${x.top.join(" / ")}` : ""}`
-            : `error ${x.status}${x.said ? `: ${x.said}` : ""}${x.wait ? ` (wait ${x.wait}s)` : ""}`}</li>`)}</ol>
+            : `error ${x.status}${x.said ? `: ${x.said}` : ""}${x.wait ? ` (the app waits ${x.wait < 120 ? `${x.wait} s` : `${Math.round(x.wait / 60)} min`})` : ""}`}</li>`)}</ol>
         ${sp.recentSearches().length ? "" : html`<p class="muted small">No searches since the app was opened.</p>`}
       </details>` : ""}
       <section class="card-block">

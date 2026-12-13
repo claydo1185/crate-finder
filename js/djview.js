@@ -595,7 +595,8 @@ export function createDjView(app) {
       if (restUntil() !== Infinity) restTimer = setTimeout(lookForWanted, restUntil() - Date.now() + 50);
       return;
     }
-    while (looking < 2 && wanted.size && Date.now() >= restUntil() && !el.hidden) {
+    // One at a time, a moment apart: Spotify refuses an app that asks too often, for everyone using it.
+    while (looking < 1 && wanted.size && Date.now() >= restUntil() && !el.hidden) {
       const [k] = wanted;
       wanted.delete(k);
       looking += 1;
@@ -617,10 +618,10 @@ export function createDjView(app) {
           if (!found.has(k)) wanted.add(k);
           lookForWanted();
         }, rest + 50);
-      }).finally(() => {
+      }).finally(() => setTimeout(() => {
         looking -= 1;
         lookForWanted();
-      });
+      }, 350));
     }
   }
 

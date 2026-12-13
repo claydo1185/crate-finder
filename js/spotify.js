@@ -124,7 +124,7 @@ function logSearch(entry) {
 }
 export const recentSearches = () => searchLog.slice();
 
-/** patient: wait when Spotify asks for a pause (false: throw, for look-ups nobody's waiting for). */
+/** Throws on a refusal (err.status 429, err.retryAfter: seconds to wait); patient is no longer used. */
 export async function api(pathOrUrl, { method = "GET", body, patient = true } = {}) {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
   for (let attempt = 0; ; attempt += 1) {
@@ -138,15 +138,17 @@ export async function api(pathOrUrl, { method = "GET", body, patient = true } = 
       throw err;
     }
     if (res.status === 401 && attempt === 0) continue;
+    let restFor = 0;
     if (res.status === 429) {
-      const wait = Number(res.headers.get("Retry-After")) || 3;
-      // A long rest is kept, so searches wait it out instead of making it longer (see findSong).
-      if (wait > 10) prefs.set("spotifyRestUntil", Math.max(prefs.get("spotifyRestUntil") || 0, Date.now() + wait * 1000));
-      else if (patient && attempt < 4) {
-        await sleep(wait * 1000);
-        continue;
-      }
-    }
+      // Spotify says how long to wait in Retry-After, but a web page can't read it (it isn't shared
+      // across sites). So each refusal in a row waits longer: 30 s, 1 min, 2, 4… up to an hour, kept
+      // even after the app is closed. Asking again sooner only makes Spotify's own wait longer.
+      const said = Number(res.headers.get("Retry-After")) || 0;
+      const strikes = (prefs.get("spotifyStrikes") || 0) + 1;
+      prefs.set("spotifyStrikes", strikes);
+      restFor = said || Math.min(30 * 2 ** (strikes - 1), 3600);
+      prefs.set("spotifyRestUntil", Math.max(prefs.get("spotifyRestUntil") || 0, Date.now() + restFor * 1000));
+    } else if (res.ok && prefs.get("spotifyStrikes")) prefs.del("spotifyStrikes");
     if (res.status >= 500 && attempt < 2) {
       await sleep(1500);
       continue;
@@ -154,12 +156,12 @@ export async function api(pathOrUrl, { method = "GET", body, patient = true } = 
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       if (url.includes("/search?")) {
-        logSearch({ q: new URL(url).searchParams.get("q"), status: res.status, said: body.error?.message || "", wait: Number(res.headers.get("Retry-After")) || 0 });
+        logSearch({ q: new URL(url).searchParams.get("q"), status: res.status, said: body.error?.message || "", wait: restFor });
       }
       const err = new Error(body.error?.message || `Spotify error ${res.status}`);
       err.status = res.status;
       err.reason = body.error?.reason || "";
-      err.retryAfter = Number(res.headers.get("Retry-After")) || 0;
+      err.retryAfter = restFor;
       throw err;
     }
     if (res.status === 204 || res.status === 202) return null;
