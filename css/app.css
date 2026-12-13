@@ -1350,3 +1350,6 @@ body.in-pocket .yt-bar, body.in-pocket .toast { display: none; }
 }
 .update span { flex: 1; }
 .update button { min-height: 38px; padding: 8px 14px 6px; box-shadow: none; border-color: #c8f53a; }
+.sp-log summary { cursor: pointer; font-weight: 600; }
+.sp-log ol { padding-left: 1.2em; overflow-wrap: anywhere; }
+.sp-log li { margin: 0.4em 0; }

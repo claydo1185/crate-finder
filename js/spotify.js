@@ -116,13 +116,27 @@ async function accessToken(forceRefresh = false) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The last searches and what Spotify said, for Settings: to see why a song wasn't found.
+const searchLog = [];
+function logSearch(entry) {
+  searchLog.unshift({ at: Date.now(), ...entry });
+  searchLog.length = Math.min(searchLog.length, 30);
+}
+export const recentSearches = () => searchLog.slice();
+
 /** patient: wait when Spotify asks for a pause (false: throw, for look-ups nobody's waiting for). */
 export async function api(pathOrUrl, { method = "GET", body, patient = true } = {}) {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
   for (let attempt = 0; ; attempt += 1) {
     const headers = { Authorization: `Bearer ${await accessToken(attempt > 0)}` };
     if (body) headers["Content-Type"] = "application/json";
-    const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    let res;
+    try {
+      res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    } catch (err) {
+      if (url.includes("/search?")) logSearch({ q: new URL(url).searchParams.get("q"), status: 0, said: `couldn't connect (${err.message})` });
+      throw err;
+    }
     if (res.status === 401 && attempt === 0) continue;
     if (res.status === 429) {
       const wait = Number(res.headers.get("Retry-After")) || 3;
@@ -139,6 +153,9 @@ export async function api(pathOrUrl, { method = "GET", body, patient = true } = 
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
+      if (url.includes("/search?")) {
+        logSearch({ q: new URL(url).searchParams.get("q"), status: res.status, said: body.error?.message || "", wait: Number(res.headers.get("Retry-After")) || 0 });
+      }
       const err = new Error(body.error?.message || `Spotify error ${res.status}`);
       err.status = res.status;
       err.reason = body.error?.reason || "";
@@ -201,7 +218,11 @@ export async function findSong({ song = "", title = "", artist = "" }, opts = {}
   const by = plain(cleanDiscogsArtist([].concat(artist).filter(Boolean)[0]));
   const look = async (q, want) => {
     const body = await api(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`, opts);
-    return pickSpotifySong(body?.tracks?.items, { ...want, artist });
+    const hit = pickSpotifySong(body?.tracks?.items, { ...want, artist });
+    const items = (body?.tracks?.items || []).filter(Boolean);
+    logSearch({ q, status: 200, count: items.length, hit: hit?.name || "",
+      top: items.slice(0, 3).map((t) => `${(t.artists || []).map((a) => a.name).join(", ")} – ${t.name}`) });
+    return hit;
   };
   // "FOLD & Cu.Rve", "Run DMC vs Jason Nevins": each name, without the words and signs between them, which
   // can throw Spotify's search; then only the first name, should that find nothing.

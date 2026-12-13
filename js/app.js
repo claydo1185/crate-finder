@@ -402,6 +402,15 @@ async function renderAccounts(el) {
             <button class="primary" type="submit">Save</button>
           </form>`}
       </section>
+      ${spotifyOk ? html`<details class="card-block sp-log">
+        <summary>What Spotify said lately</summary>
+        <p class="muted small">The app's last searches on Spotify, newest first: to see why a song wasn't found.${
+          (prefs.get("spotifyRestUntil") || 0) > Date.now() ? ` Spotify has asked for a rest until ${new Date(prefs.get("spotifyRestUntil")).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
+        <ol class="small">${sp.recentSearches().map((x) => html`<li><b>${x.q}</b><br>${new Date(x.at).toLocaleTimeString()} · ${
+          x.status === 200 ? `${x.count} results${x.hit ? `, picked “${x.hit}”` : ", none picked"}${x.top?.length ? `: ${x.top.join(" / ")}` : ""}`
+            : `error ${x.status}${x.said ? `: ${x.said}` : ""}${x.wait ? ` (wait ${x.wait}s)` : ""}`}</li>`)}</ol>
+        ${sp.recentSearches().length ? "" : html`<p class="muted small">No searches since the app was opened.</p>`}
+      </details>` : ""}
       <section class="card-block">
         <h2>Saved data</h2>
         <p class="muted">Shop stock is saved for a week so the next visit is instant.</p>
