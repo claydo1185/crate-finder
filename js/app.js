@@ -2426,6 +2426,7 @@ let shopCheckSummary = ""; // what the last "Check all shops" found, until you l
 let shopsUpdating = false; // My shops is checking whether any counts changed
 let shopIdx = null; // your playlists, for counting
 let shopDjIdx = null; // what your DJs played, for counting
+let shopWantIdx = null; // your Discogs wantlist, for counting when it's included: {key, index}
 let shopIdxError = "";
 let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
 let shopsDrawn = { head: "", list: "" };
@@ -2487,7 +2488,8 @@ async function countShop(shop) {
   const users = shops.linksFor(shop).map((u) => u.toLowerCase());
   const format = currentFormat();
   const old = shopCounts.get(shop.key);
-  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${shopDjIdx?.key || ""}|${format}|${ats.join(",")}`);
+  const wantIdx = wantsOn() ? shopWantIdx : null;
+  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${shopDjIdx?.key || ""}|${wantIdx?.key || ""}|${format}|${ats.join(",")}`);
   if (!shopIdx) return false; // can't count without your playlists: keep showing the last counts
   const known = users.map((u) => dg.savedAt(u));
   if (known.every(Boolean) && old?.sig === sigOf(known) && old.records != null) return false; // nothing changed
@@ -2504,8 +2506,17 @@ async function countShop(shop) {
   const fits = (l) => inFormat(l.format, format);
   const stock = have.flatMap((inv) => inv.listings);
   const { records, artists } = summarize(matchInventory(stock, shopIdx.index));
-  const groups = groupCopies(records.filter((m) => fits(m.listing)), (m) => m.listing);
+  const mine = records.filter((m) => fits(m.listing));
   const djRecords = shopDjIdx ? matchInventory(stock, shopDjIdx.index).records.filter((m) => fits(m.listing)) : [];
+  const wantRecords = [];
+  if (wantIdx) {
+    for (const l of stock) {
+      const m = fits(l) && matchWant(l, wantIdx.index);
+      if (m) wantRecords.push({ listing: l, ...m });
+    }
+  }
+  // The same records as the shop's "All": your playlists, wantlist and DJs, a record on more than one counted once.
+  const groups = groupCopies([...mine, ...wantRecords, ...djRecords], (m) => m.listing);
   shopCounts.set(shop.key, {
     sig, at: Math.min(...have.map((inv) => inv.at)),
     records: groups.length,
@@ -2517,6 +2528,22 @@ async function countShop(shop) {
   });
   saveShopCounts();
   return true;
+}
+
+/** Your Discogs wantlist, ready to count with (saved, read again when over an hour old), or null. */
+async function getShopWants() {
+  if (!wantsOn()) return shopWantIdx;
+  try {
+    if (!discogsUser) {
+      discogsUser = (await dg.identity()).username;
+      prefs.set("discogsUser", discogsUser);
+    }
+    const { at, wants } = await dg.wantlist(discogsUser);
+    if (shopWantIdx?.key === String(at)) return shopWantIdx;
+    return wants.length ? { key: String(at), index: buildWantIndex(wants) } : null;
+  } catch {
+    return shopWantIdx; // keep counting with the last one read
+  }
 }
 
 async function renderShops() {
@@ -2541,6 +2568,7 @@ async function renderShops() {
   drawMyShops(); // the counts from last time, straight away
   if (search.q) runSearch(); // what you were looking for before you opened a shop
   const djJob = getDjIndex().catch(() => null); // at the same time as your playlists
+  const wantJob = getShopWants();
   try {
     shopIdx = await getIndex();
     shopIdxError = "";
@@ -2549,6 +2577,7 @@ async function renderShops() {
     shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
   }
   shopDjIdx = await djJob;
+  shopWantIdx = await wantJob;
   // Then whatever changed since (new stock, playlists or format), nearest first.
   const list = linkedShops().sort((a, b) => shops.onMap(b) - shops.onMap(a)
     || (here && shops.onMap(a) ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
