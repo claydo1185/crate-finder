@@ -157,10 +157,13 @@ async function freshPlaylists() {
   }
 }
 
-async function getIndex(onProgress = () => {}) {
-  const sel = selectedPlaylists(await freshPlaylists());
-  const key = sel.map((p) => `${p.id}:${p.snapshot}`).join(",");
-  if (indexCache.key === key && indexCache.index) return indexCache;
+// When your ticked playlists gave no songs at all, the app reads them from Spotify afresh, at most
+// once every 10 minutes (so a Spotify that's refusing isn't asked again and again).
+const EMPTY_RETRY_MS = 10 * 60e3;
+let emptyRetryAt = 0;
+
+/** Read the songs of the ticked playlists in list. */
+async function readTracks(sel, onProgress) {
   const tracks = [];
   let done = 0;
   onProgress(0, sel.length);
@@ -172,7 +175,58 @@ async function getIndex(onProgress = () => {}) {
       onProgress(++done, sel.length);
     }
   }));
-  indexCache = { key, index: buildIndex(tracks), names: new Map(sel.map((p) => [p.id, p.name])), tracks: tracks.length };
+  return tracks;
+}
+
+/** Forget the saved playlist list and the songs saved for those playlists, so they're read again. */
+async function forgetPlaylists() {
+  const saved = prefs.get("playlists")?.list || [];
+  prefs.del("playlists");
+  await Promise.all(saved.map((p) => idb.del(`pl:${p.id}`).catch(() => {})));
+  indexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+}
+
+/**
+ * Your ticked playlists, ready to match: {key, index, names, tracks, empty}. empty says why there are
+ * no songs ("" when there are some): the app has already tried reading them from Spotify again.
+ */
+async function getIndex(onProgress = () => {}) {
+  let sel = selectedPlaylists(await freshPlaylists());
+  let key = sel.map((p) => `${p.id}:${p.snapshot}`).join(",");
+  const recent = Date.now() - emptyRetryAt < EMPTY_RETRY_MS;
+  if (indexCache.key === key && indexCache.index && (indexCache.tracks || recent)) return indexCache;
+  let tracks = await readTracks(sel, onProgress);
+  let refused = null;
+  if (!tracks.length && !recent) {
+    // No songs at all: most likely a stale or half-read list. Read it all from Spotify again.
+    emptyRetryAt = Date.now();
+    const saved = prefs.get("playlists");
+    await forgetPlaylists();
+    let list;
+    try {
+      list = await sp.playlists();
+    } catch (err) {
+      if (err.needsLogin) throw err;
+      refused = err;
+      if (saved) prefs.set("playlists", saved); // keep what we had
+      list = saved?.list || [];
+    }
+    sel = selectedPlaylists(list);
+    key = sel.map((p) => `${p.id}:${p.snapshot}`).join(",");
+    if (!refused) {
+      try {
+        tracks = await readTracks(sel, onProgress);
+      } catch (err) {
+        if (err.needsLogin) throw err;
+        refused = err;
+      }
+    }
+  }
+  const empty = tracks.length ? ""
+    : refused ? "Spotify isn't answering just now, so your playlists came back empty."
+      : !sel.length ? "No playlists with songs are ticked in Settings."
+        : "Your ticked playlists came back from Spotify with no songs.";
+  indexCache = { key, index: buildIndex(tracks), names: new Map(sel.map((p) => [p.id, p.name])), tracks: tracks.length, empty };
   return indexCache;
 }
 
@@ -2625,7 +2679,9 @@ function drawMyShops(force = false) {
     </div>` : ""}
     ${c ? html`<button type="button" class="secondary wide" data-act="stop-check">Stop checking</button>`
       : near.length ? html`<button type="button" class="primary wide" data-act="check-all">
-        Check ${near.length === 1 ? "the shop" : `all ${near.length} shops`}${here ? " near you" : ""}</button>` : ""}`;
+        Check ${near.length === 1 ? "the shop" : `all ${near.length} shops`}${here ? " near you" : ""}</button>` : ""}
+    ${shopIdx?.empty && !shopIdxError ? html`<p class="pl-empty small"><span>${shopIdx.empty} The numbers below don't include them.</span>
+      ${shopsUpdating ? "" : html`<button type="button" class="link" data-act="shops-pl-reload">Refresh playlists</button>`}</p>` : ""}`;
   const headSig = fmt(head);
   if (headSig !== shopsDrawn.head) $("#shops-head", el).innerHTML = shopsDrawn.head = headSig;
 
@@ -2811,6 +2867,12 @@ $("#view-shops").addEventListener("click", (e) => {
   if (sort) {
     prefs.set("shopSort", sort.dataset.shopSort);
     drawMyShops(true);
+    return;
+  }
+  if (e.target.closest("[data-act=shops-pl-reload]")) {
+    // Read the playlists from Spotify again now, whenever the app last tried (once: not again straight after).
+    emptyRetryAt = Date.now();
+    forgetPlaylists().then(() => { shopIdx = null; if (route.name === "shops") renderShops(); });
     return;
   }
   if (e.target.closest("[data-act=check-all]")) {

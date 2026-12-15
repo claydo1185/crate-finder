@@ -569,6 +569,9 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
 }
 .status.has-err, #shops-status { white-space: normal; }
 .status .err { color: var(--hot); }
+/* My shops: your playlists gave no songs, and why. */
+.pl-empty { margin: 10px 0; padding: 10px 12px; border: 2px solid var(--hot); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.pl-empty span { flex: 1 1 14em; }
 
 /* Chips: square tags in small capitals; the one that's on is lit in signal colour. */
 .chips {
