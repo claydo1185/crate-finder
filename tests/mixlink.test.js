@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mixLink, linkKey, mixesdbForms, readMix, episodeSearch, stationUpload, ryserTracks, onRyser } from "../js/mixlink.js";
+import {
+  mixLink, linkKey, mixesdbForms, readMix, episodeSearch, stationUpload, ryserTracks, onRyser, ryserAnalyse, dueWaits,
+} from "../js/mixlink.js";
 import { parseTracklist } from "../js/djs.js";
 
 test("links to mixes, as phones and browsers share them", () => {
@@ -177,4 +179,16 @@ test("ryser.id is asked by the set's link, and not having it is no error", async
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("sending a show to ryser.id, and waiting for it", () => {
+  assert.equal(ryserAnalyse("https://www.mixcloud.com/worldwidefm/luke-una-11-11-26/"),
+    "https://ryser.id/?url=https%3A%2F%2Fwww.mixcloud.com%2Fworldwidefm%2Fluke-una-11-11-26%2F"); // as its own lookup gives it
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const min = 60e3;
+  const w = (id, since, last) => ({ mix: { id }, since: now - since, last: now - last });
+  const { ask, keep } = dueWaits([w("a", 2 * min, 2 * min), w("b", 30 * min, 6 * min), w("c", 15 * 1440 * min, 6 * min), { since: now }], now);
+  assert.deepEqual(keep.map((x) => x.mix.id), ["a", "b"]); // c waited too long; the last isn't a show
+  assert.deepEqual(ask.map((x) => x.mix.id), ["b"]); // a was looked up 2 minutes ago
+  assert.deepEqual(dueWaits(null, now), { ask: [], keep: [] });
 });

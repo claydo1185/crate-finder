@@ -132,9 +132,13 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      day for big channels like Boiler Room's, and for sets people run there), and its public lookup is free. If it
      has the show, its tracks are saved under the DJ at once, with a link to the set's page on ryser.id (its rules
      ask for that); if it named less than all of it (10 or more minutes left), **Skim the rest** skims only the
-     stretches it couldn't name. If it hasn't got the show, skimming starts straight away (or, if another show is
-     skimming, it offers to swap). The same happens for a show's link pasted under one DJ.
-     **Skim for Shazam** is for shows nobody posted a tracklist for. The show plays in its own site's player
+     stretches it couldn't name. If it hasn't got the show, **Analyse on ryser.id** opens ryser.id with the show filled
+     in: it works the show out on its own computers, with nothing playing on your phone (free for 60 minutes of sets
+     a month, with a free account there). The app then looks the show up every 5 minutes or so while it's open, for up
+     to 2 weeks, and saves the tracklist under the DJ when it's ready; "Waiting for ryser.id" lists those shows (**Stop**
+     to give up on one). ryser.id's lookup has the sets people ran there and shared, so share yours there if it
+     doesn't turn up. The same happens for a show's link pasted under one DJ.
+     **Skim for Shazam** is the other choice, for when you can listen: nothing about it is silent. The show plays in its own site's player
      (Mixcloud's, SoundCloud's or YouTube's) on a bar above the tabs, so the rest of the app carries on, and
      it hears 6 seconds every 2 minutes: in a DJ set each track plays 4 to 6 minutes with blends either side,
      so a stop lands in the clear part of almost every track, and Shazam needs about 5 seconds of it. It
@@ -340,7 +344,7 @@ title are sent to Deezer's search to find the preview; if Deezer has none, YouTu
 record's videos still play, and plays one in its privacy-enhanced player. Your DJs' shows are read from NTS, Mixcloud and
 Do!! You!!!'s track ID log, which see only which shows or days are asked for; with a YouTube key, YouTube is
 asked for sets by their names. A show's link you paste that has no posted tracklist is looked up on ryser.id
-(the link only: nothing about you, and no cookies). A shop's webshop is read straight from the
+(the link only: nothing about you, and no cookies), and again every few minutes for a show you sent there. A shop's webshop is read straight from the
 webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking.
 When you scan a record, the camera's pictures and label photos are read on your phone and never sent anywhere:

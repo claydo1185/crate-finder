@@ -183,6 +183,21 @@ export async function onRyser(url, { signal } = {}) {
   }
 }
 
+/** Where ryser.id works a set out from its link, on its own computers (free for 60 minutes of sets a month there). Pure. */
+export const ryserAnalyse = (url) => `https://ryser.id/?url=${encodeURIComponent(url)}`;
+
+export const RYSER_AGAIN_MS = 5 * 60e3; // a show waiting on ryser.id is looked up again this often (it caches answers 5 minutes)
+export const RYSER_KEEP_MS = 14 * 864e5; // and not after this long
+
+/**
+ * Shows waiting on ryser.id ([{since, last}], when it was sent there and last looked up): {ask, keep}. ask: the ones to
+ * look up again now; keep: all but those waited on too long. Pure.
+ */
+export function dueWaits(waits, now, { again = RYSER_AGAIN_MS, keepFor = RYSER_KEEP_MS } = {}) {
+  const keep = (Array.isArray(waits) ? waits : []).filter((w) => w?.mix?.id && now - w.since < keepFor);
+  return { ask: keep.filter((w) => now - (w.last || 0) >= again), keep };
+}
+
 /** Of the places a show's sound is, the best to skim: SoundCloud before Mixcloud, which caps how often free listeners jump ahead. */
 function playsFrom(urls) {
   const on = (site) => urls.find((u) => mixLink(u)?.site === site);
