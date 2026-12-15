@@ -106,8 +106,13 @@ async function accessToken(forceRefresh = false) {
   refreshing ||= tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh, client_id: CLIENT_ID })
     .then(saveToken)
     .catch((err) => {
-      if (err.status === 400) signOut(); // refresh token revoked or rotated away
-      throw Object.assign(err, { needsLogin: true });
+      // Only Spotify turning the refresh token down means you're signed out. No connection, or a
+      // Spotify server error, is a passing failure: keep the sign-in and try again later.
+      if (err.status === 400 || err.status === 401) {
+        signOut(); // refresh token revoked or rotated away
+        throw Object.assign(err, { needsLogin: true });
+      }
+      throw err;
     })
     .finally(() => { refreshing = null; });
   await refreshing;
@@ -127,8 +132,10 @@ export const recentSearches = () => searchLog.slice();
 /** Throws on a refusal (err.status 429, err.retryAfter: seconds to wait); patient is no longer used. */
 export async function api(pathOrUrl, { method = "GET", body, patient = true } = {}) {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
+  let renew = false; // a new access token, after Spotify said the last one had run out (401)
   for (let attempt = 0; ; attempt += 1) {
-    const headers = { Authorization: `Bearer ${await accessToken(attempt > 0)}` };
+    const headers = { Authorization: `Bearer ${await accessToken(renew)}` };
+    renew = false;
     if (body) headers["Content-Type"] = "application/json";
     let res;
     try {
@@ -137,7 +144,10 @@ export async function api(pathOrUrl, { method = "GET", body, patient = true } = 
       if (url.includes("/search?")) logSearch({ q: new URL(url).searchParams.get("q"), status: 0, said: `couldn't connect (${err.message})` });
       throw err;
     }
-    if (res.status === 401 && attempt === 0) continue;
+    if (res.status === 401 && attempt === 0) {
+      renew = true;
+      continue;
+    }
     let restFor = 0;
     if (res.status === 429) {
       // Spotify says how long to wait in Retry-After, but a web page can't read it (it isn't shared
