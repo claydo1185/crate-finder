@@ -52,11 +52,28 @@ export function artistParts(name) {
   return [...new Set(out)];
 }
 
+/** Each pair of neighbouring characters in s, as a number, and how many times it's there. */
 function bigrams(s) {
   const m = new Map();
   for (let i = 0; i < s.length - 1; i++) {
-    const b = s.slice(i, i + 2);
+    const b = s.charCodeAt(i) * 65536 + s.charCodeAt(i + 1);
     m.set(b, (m.get(b) || 0) + 1);
+  }
+  return m;
+}
+
+// Matching a shop compares the same names again and again (every record in the shop with the records
+// on your playlists that share a word), so each name's bigrams are worked out once: working them out
+// was most of the time a shop took to match. Cleared when full, so it stays a few MB on a phone;
+// 10,000 names keep most of the speed-up.
+const BIGRAMS = new Map();
+const BIGRAMS_MAX = 10_000;
+function bigramsOf(s) {
+  let m = BIGRAMS.get(s);
+  if (!m) {
+    if (BIGRAMS.size >= BIGRAMS_MAX) BIGRAMS.clear();
+    m = bigrams(s);
+    BIGRAMS.set(s, m);
   }
   return m;
 }
@@ -67,7 +84,8 @@ export function similarityNorm(a, b) {
   if (a === b) return 1;
   let score = 0;
   if (a.length >= 2 && b.length >= 2) {
-    const A = bigrams(a), B = bigrams(b);
+    let A = bigramsOf(a), B = bigramsOf(b);
+    if (A.size > B.size) [A, B] = [B, A]; // look up the shorter one's in the longer one's
     let inter = 0;
     for (const [k, v] of A) {
       const w = B.get(k);

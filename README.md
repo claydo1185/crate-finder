@@ -386,6 +386,7 @@ js/ytsearch.js        finding a song's video, and a DJ's sets with what's writte
 js/welcome.js         getting a new person going: Home Screen, Spotify, Discogs (partly tested)
 css/welcome.css       its styles
 js/shops.js           shop list, My shops, OpenStreetMap search, linking shops to Discogs or a webshop
+js/shopcount.js       My shops' counts: a shop's records on your playlists, wantlist and DJs, a little at a time (pure, tested)
 js/mapgrid.js         shops close together on the map, as one marker (pure, tested)
 data/world-shops.json every record shop on OpenStreetMap (© OpenStreetMap contributors, ODbL)
 data/known-shops.json shops already linked (so they show without an OpenStreetMap search), and online shops

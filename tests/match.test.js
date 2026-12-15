@@ -38,6 +38,34 @@ test("similarity basics", () => {
   assert.ok(similarity("Back Together", "Back Together (Remix)") >= 0.8);
 });
 
+test("similarity remembers bigrams without changing a score", () => {
+  // The scores as worked out before bigrams were remembered: string pairs, counted afresh each time.
+  const bigrams = (s) => {
+    const m = new Map();
+    for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) || 0) + 1);
+    return m;
+  };
+  const before = (a, b) => {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    let score = 0;
+    if (a.length >= 2 && b.length >= 2) {
+      const A = bigrams(a), B = bigrams(b);
+      let inter = 0;
+      for (const [k, v] of A) if (B.get(k)) inter += Math.min(v, B.get(k));
+      score = (2 * inter) / (a.length - 1 + (b.length - 1));
+    }
+    if (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))) score = Math.max(score, 0.8);
+    return score;
+  };
+  const words = ["aaaa", "aa", "abab", "baba", "a", "ab", "ba", "nana", "banana", "坂本龍一", "坂本", "😀x", "😀y",
+    "moodymann", "moody mann", "back together", "back together remix", "kerri chandler", "kerri", "e", ""];
+  for (const a of words) for (const b of words) assert.equal(matchExports.similarityNorm(a, b), before(a, b), `${a} / ${b}`);
+  // Again after the remembered bigrams have filled up and been cleared.
+  for (let i = 0; i < 60_000; i++) matchExports.similarityNorm(`x${i}`, "xy");
+  for (const a of words) for (const b of words) assert.equal(matchExports.similarityNorm(a, b), before(a, b), `${a} / ${b}`);
+});
+
 const tracks = [
   T("We Are The Magic", ["WheelUP"], "We Are The Magic"),
   T("Back Together", ["Hardsoul", "Ron Carroll"], "Back Together", { albumArtists: ["Hardsoul"], type: "single" }),

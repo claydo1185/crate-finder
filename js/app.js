@@ -25,6 +25,7 @@ import { createDjView } from "./djview.js";
 import * as skimmer from "./skimplayer.js";
 import { createAdder } from "./playlists.js";
 import { createScanView, SCAN_ICON } from "./scanview.js";
+import { fingerprint, wantsKey, tracksKey, groupCopies, breather, countStock } from "./shopcount.js";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers
@@ -235,21 +236,25 @@ async function getIndex(onProgress = () => {}) {
 
 // What the DJs you follow played on their latest shows (see djs.js), matched like your playlists: each
 // DJ is a "playlist". Read again after 6 hours; shows already read are kept on the phone.
-let djIndexCache = { key: "", index: null, names: new Map(), tracks: 0 };
+let djIndexCache = { stamp: "", key: "", index: null, names: new Map(), tracks: 0 };
 let djIndexJob = null;
 
-/** Your DJs' tracks, ready to match: {key, index, names: DJ key -> name, tracks}, or null when there are none. */
+/**
+ * Your DJs' tracks, ready to match: {key, index, names: DJ key -> name, tracks}, or null when there are
+ * none. key says what's in it: reading the same shows again keeps it, so My shops needn't count again.
+ */
 function getDjIndex() {
   djIndexJob ||= (async () => {
     try {
       const list = djs.list();
       const loaded = await Promise.all(list.map((dj) => djs.load(dj).catch(() => null))); // one DJ failing doesn't stop the rest
-      const key = list.map((dj, i) => `${djs.key(dj)}@${loaded[i]?.at || 0}#${loaded[i]?.shows?.length || 0}`).join(",");
-      if (djIndexCache.key !== key) {
+      const stamp = list.map((dj, i) => `${djs.key(dj)}@${loaded[i]?.at || 0}#${loaded[i]?.shows?.length || 0}`).join(",");
+      if (djIndexCache.stamp !== stamp) {
         const tracks = list.flatMap((dj, i) => djs.tracksOf(dj, loaded[i]));
-        djIndexCache = {
-          key, index: tracks.length ? buildIndex(tracks) : null,
-          names: new Map(list.map((dj) => [djs.key(dj), dj.name])), tracks: tracks.length,
+        const names = new Map(list.map((dj) => [djs.key(dj), dj.name]));
+        const key = `${tracksKey(tracks)}.${fingerprint(JSON.stringify([...names]))}`;
+        djIndexCache = djIndexCache.key === key ? { ...djIndexCache, stamp } : {
+          stamp, key, index: tracks.length ? buildIndex(tracks) : null, names, tracks: tracks.length,
         };
       }
       return djIndexCache.index ? djIndexCache : null;
@@ -2077,18 +2082,6 @@ function shortDate(ms) {
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
-/** Copies of the same release in one row: [[cheapest, ...others], ...], keeping the given order. */
-function groupCopies(listings, keyOf = (l) => l) {
-  const groups = new Map();
-  for (const item of listings) {
-    const l = keyOf(item);
-    const k = l.releaseId ? `r${l.releaseId}` : `${l.artist}|${l.title}|${l.format}`;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(item);
-  }
-  return [...groups.values()];
-}
-
 /** fresh: tag the row New (a copy the app first saw since you last looked at the shop). */
 function listingRow(l, extra = "", copies = [], deal = "", cond = null, fresh = false) {
   const meta = [l.format, l.year || "", l.label && `${l.label}${l.catno && l.catno !== "none" ? ` · ${l.catno}` : ""}`].filter(Boolean).join(" · ");
@@ -2655,7 +2648,7 @@ let shopCheckSummary = ""; // what the last "Check all shops" found, until you l
 let shopsUpdating = false; // My shops is checking whether any counts changed
 let shopIdx = null; // your playlists, for counting
 let shopDjIdx = null; // what your DJs played, for counting
-let shopWantIdx = null; // your Discogs wantlist, for counting when it's included: {key, index}
+let shopWantIdx = null; // your Discogs wantlist, for counting when it's included: {key: what's on it, at: when it was read, index}
 let shopIdxError = "";
 let shopCheck = null; // "Check all shops" while it runs: {ctrl, list, i, pct, failed}
 let shopsDrawn = { head: "", list: "" };
@@ -2672,13 +2665,6 @@ function nearShops() {
   if (!here) return all;
   return all.filter((s) => shops.distanceM(here, s) <= NEAR_M)
     .sort((a, b) => shops.distanceM(here, a) - shops.distanceM(here, b)); // check the nearest first
-}
-
-/** A short fingerprint of a string (FNV-1a), to keep saved signatures small. */
-function fingerprint(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
 }
 
 /**
@@ -2710,21 +2696,34 @@ function saveShopCounts() {
 /**
  * How many records from your playlists a shop has, from its saved stock: the same number as its
  * "All playlists" chip (in the format you've chosen). Remembered (across visits too) until the
- * stock, your playlists or the format change; then the stock is read and matched again.
- * Returns true if the count changed.
+ * stock, your playlists or the format change; then the stock is read and matched again, a little
+ * at a time, so the screen keeps answering while it does. Returns true if the count changed.
  */
 async function countShop(shop) {
+  const job = {};
+  counting.set(shop.key, job);
+  try {
+    return await countShopNow(shop, () => counting.get(shop.key) === job);
+  } finally {
+    if (counting.get(shop.key) === job) counting.delete(shop.key);
+  }
+}
+const counting = new Map(); // shop key -> its count in progress: a newer one takes over, so an older one can't overwrite it
+
+async function countShopNow(shop, current) {
   const users = shops.linksFor(shop).map((u) => u.toLowerCase());
   const format = currentFormat();
   const old = shopCounts.get(shop.key);
+  const idx = shopIdx, djIdx = shopDjIdx; // what this count is with, even if they're read again meanwhile
   const wantIdx = wantsOn() ? shopWantIdx : null;
-  const sigOf = (ats) => fingerprint(`${shopIdx?.key || ""}|${shopDjIdx?.key || ""}|${wantIdx?.key || ""}|${format}|${ats.join(",")}`);
-  if (!shopIdx) return false; // can't count without your playlists: keep showing the last counts
+  const sigOf = (ats) => fingerprint(`${idx?.key || ""}|${djIdx?.key || ""}|${wantIdx?.key || ""}|${format}|${ats.join(",")}`);
+  if (!idx) return false; // can't count without your playlists: keep showing the last counts
   const known = users.map((u) => dg.savedAt(u));
   if (known.every(Boolean) && old?.sig === sigOf(known) && old.records != null) return false; // nothing changed
   const invs = await Promise.all(users.map((u) => idb.get(`inv:${u}`).catch(() => null)));
   invs.forEach((inv, i) => dg.noteSaved(users[i], inv?.listings ? inv.at : 0)); // stock saved before this was noted
   const have = invs.filter((inv) => inv?.listings);
+  if (!current()) return false;
   if (!have.length) {
     if (!shopCounts.delete(shop.key)) return false;
     saveShopCounts();
@@ -2732,34 +2731,28 @@ async function countShop(shop) {
   }
   const sig = sigOf(invs.map((inv) => (inv?.listings ? inv.at : 0)));
   if (old?.sig === sig && old.records != null) return false;
-  const fits = (l) => inFormat(l.format, format);
-  const stock = have.flatMap((inv) => inv.listings);
-  const { records, artists } = summarize(matchInventory(stock, shopIdx.index));
-  const mine = records.filter((m) => fits(m.listing));
-  const djRecords = shopDjIdx ? matchInventory(stock, shopDjIdx.index).records.filter((m) => fits(m.listing)) : [];
-  const wantRecords = [];
-  if (wantIdx) {
-    for (const l of stock) {
-      const m = fits(l) && matchWant(l, wantIdx.index);
-      if (m) wantRecords.push({ listing: l, ...m });
-    }
-  }
-  // The same records as the shop's "All": your playlists, wantlist and DJs, a record on more than one counted once.
-  const groups = groupCopies([...mine, ...wantRecords, ...djRecords], (m) => m.listing);
-  shopCounts.set(shop.key, {
-    sig, at: Math.min(...have.map((inv) => inv.at)),
-    records: groups.length,
-    artists: artists.reduce((n, g) => n + g.listings.filter(fits).length, 0),
-    djs: groupCopies(djRecords, (m) => m.listing).length, // records your DJs played
-    // When the app first saw each record's newest copy, for those it saw after its first read of the
-    // shop: compared with when you last looked (newRecords), it says what's new.
-    seen: groups.map((g) => Math.max(...g.map((m) => m.listing.seen || 0))).filter(Boolean),
+  // The same records as the shop's "All": your playlists, wantlist and DJs, a record on more than one
+  // counted once. seen: when the app first saw each record's newest copy, for those it saw after its
+  // first read of the shop: compared with when you last looked (newRecords), it says what's new.
+  const n = await countStock(have.flatMap((inv) => inv.listings), {
+    index: idx.index, djIndex: djIdx?.index, wantIndex: wantIdx?.index, format, breathe: breather(8, nextTask),
   });
+  if (!current()) return false;
+  shopCounts.set(shop.key, { sig, at: Math.min(...have.map((inv) => inv.at)), ...n });
   saveShopCounts();
   return true;
 }
 
-/** Your Discogs wantlist, ready to count with (saved, read again when over an hour old), or null. */
+/**
+ * Let the page draw and answer taps, then carry on (a long job, done a little at a time). A timer,
+ * because browsers draw and handle taps before timers; quicker ways to carry on held up the drawing.
+ */
+const nextTask = () => new Promise((ok) => setTimeout(ok, 0));
+
+/**
+ * Your Discogs wantlist, ready to count with (saved, read again when over an hour old), or null. Its
+ * key says what's on it, so reading the same wants again doesn't make My shops count every shop again.
+ */
 async function getShopWants() {
   if (!wantsOn()) return shopWantIdx;
   try {
@@ -2768,8 +2761,10 @@ async function getShopWants() {
       prefs.set("discogsUser", discogsUser);
     }
     const { at, wants } = await dg.wantlist(discogsUser);
-    if (shopWantIdx?.key === String(at)) return shopWantIdx;
-    return wants.length ? { key: String(at), index: buildWantIndex(wants) } : null;
+    if (shopWantIdx?.at === at) return shopWantIdx;
+    const key = wantsKey(wants);
+    if (shopWantIdx?.key === key) return { ...shopWantIdx, at };
+    return wants.length ? { key, at, index: buildWantIndex(wants) } : null;
   } catch {
     return shopWantIdx; // keep counting with the last one read
   }
