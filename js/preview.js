@@ -345,7 +345,8 @@ function onPlayerMessage(e) {
     over();
     return;
   }
-  if (dock.began && info?.duration > 0 && info.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / info.duration), info.currentTime);
+  if (info?.duration > 0) dock.duration = info.duration; // YouTube says it once, then only what's changed
+  if (dock.began && dock.duration > 0 && info?.currentTime >= 0) listeners.progress(Math.min(1, info.currentTime / dock.duration), info.currentTime);
 }
 
 function makeDock() {
@@ -473,6 +474,7 @@ export function playVideo(video, what = {}) {
   me.id = video.id;
   me.began = false;
   me.state = -1;
+  me.duration = 0;
   me.el.classList.remove("parked");
   me.el.inert = false;
   const started = new Promise((r) => { me.onStart = r; });
@@ -492,6 +494,20 @@ export function seekVideo(id, seconds) {
   tell("seekTo", seconds, true);
   tell("playVideo"); // if you'd paused it
   return true;
+}
+
+/** Silence the YouTube player (it stays so for the next videos): for trying the app out on a computer without the noise. */
+export function muteVideo() {
+  if (dock?.ready) tell("mute");
+}
+
+/** Pause the video that's playing, if one is; resumeVideo plays it on. */
+export function pauseVideo() {
+  if (dock?.open && dock.ready) tell("pauseVideo");
+}
+
+export function resumeVideo() {
+  if (dock?.open && dock.ready) tell("playVideo");
 }
 
 /** Whether the YouTube player is open. */

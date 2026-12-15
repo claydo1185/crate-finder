@@ -45,6 +45,8 @@ test("where each show is on the web", () => {
   const mc = { source: "mixcloud", slug: "lukeuna", name: "Luke Una" };
   assert.deepEqual(showLink(mc, { id: "/lukeuna/a/" }), { href: "https://www.mixcloud.com/lukeuna/a/", label: "Mixcloud" });
   assert.equal(showLink(mc, { id: "mixesdb:624141", mixesdb: true }).href, "https://www.mixesdb.com/w/index.php?curid=624141");
+  assert.deepEqual(showLink(mc, { id: "mix:youtube:3fR-Qe-5jmI", pasted: true, credit: "https://ryser.id/s/4d0f" }),
+    { href: "https://ryser.id/s/4d0f", label: "ryser.id" });
   assert.deepEqual(showLink(mc, { id: "mix:youtube:vdE9kFL7aJE", pasted: true }), { href: "https://www.youtube.com/watch?v=vdE9kFL7aJE", label: "YouTube" });
   assert.equal(showLink(mc, { id: "mix:on.soundcloud.com/abc", pasted: true, url: "https://on.soundcloud.com/AbC" }).href, "https://on.soundcloud.com/AbC");
   assert.equal(showLink(mc, { id: "pasted:1", pasted: true }), null);

@@ -551,10 +551,10 @@ async function readVideo(v, signal) {
   return own.tracks.length ? own : videoTracks("", await yt.comments(v.id, { signal }));
 }
 
-/** A video by its id, with its tracks: {name, date, seconds, tracks, by}, or null when it's gone. Needs your key. */
+/** A video by its id, with its tracks: {name, channel, date, seconds, tracks, by}, or null when it's gone. Needs your key. */
 export async function youtubeSet(id, signal) {
   const [v] = await yt.videos([id], { signal });
-  return v ? { name: v.title, date: tracklistDate(v.title) || v.date, seconds: v.seconds, ...await readVideo(v, signal) } : null;
+  return v ? { name: v.title, channel: v.channel, date: tracklistDate(v.title) || v.date, seconds: v.seconds, ...await readVideo(v, signal) } : null;
 }
 
 /** A DJ's sets on YouTube, newest first, as shows. One search, then up to a request a video. */
@@ -693,12 +693,19 @@ async function withExtras(dj, data, mx, tube) {
 /**
  * Save a pasted tracklist for a DJ, as a show on the date it gives, or the day you pasted it. One read from
  * a mix's link has the mix's name and an id, so saving the same mix again replaces it. readAt: when it was
- * read, for one from YouTube (see refreshFromYoutube).
+ * read, for one from YouTube (see refreshFromYoutube). credit: the page of the site that named its tracks (ryser.id), linked
+ * from the show.
  */
-export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist", url, readAt } = {}) {
+export async function addPasted(dj, tracks, now = Date.now(), date = now, { id = `pasted:${now}`, name = "Pasted tracklist", url, readAt, credit } = {}) {
   const shows = (await pastedShows(dj)).filter((x) => x.id !== id);
-  shows.push({ id, date, name, tracks, pasted: true, ...known({ url, readAt }) });
+  shows.push({ id, date, name, tracks, pasted: true, ...known({ url, readAt, credit }) });
   await idb.set(`${key(dj)}:pasted`, shows);
+}
+
+/** Take one mix you added by its link (or skimmed) off a DJ's pasted tracklists. */
+export async function dropPasted(dj, id) {
+  const shows = await pastedShows(dj);
+  if (shows.some((x) => x.id === id)) await idb.set(`${key(dj)}:pasted`, shows.filter((x) => x.id !== id));
 }
 
 export function forgetPasted(dj) {

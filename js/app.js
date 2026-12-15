@@ -18,8 +18,10 @@ import {
 import { prefs, idb } from "./store.js";
 import { searchUrl as youtubeSearchUrl, watchUrl } from "./youtube.js";
 import { appLink } from "./links.js";
-import { mixLink, readMix, pastedSet } from "./mixlink.js";
+import { mixLink, readMix, pastedSet, onRyser } from "./mixlink.js";
+import { unnamed, aboutMinutes } from "./skim.js";
 import { createDjView } from "./djview.js";
+import * as skimmer from "./skimplayer.js";
 import { createAdder } from "./playlists.js";
 import { createScanView, SCAN_ICON } from "./scanview.js";
 
@@ -441,6 +443,18 @@ async function renderAccounts(el) {
             placeholder="NTS, Mixcloud or MixesDB link, or a DJ's name" aria-label="Link to an NTS show, a Mixcloud page or a MixesDB DJ, or a DJ's name" required>
           <button class="primary" type="submit">Add</button>
         </form>
+        <h3 class="mix-find-head">Find one show's tracks</h3>
+        <p class="muted small">Paste a link to a show on NTS, Worldwide FM, Mixcloud, SoundCloud or YouTube. A posted tracklist is saved
+          under its DJ straight away (added to your DJs if they're new). If there isn't one, the show's link is looked up on
+          <a href="https://ryser.id/" target="_blank" rel="noopener">ryser.id</a>, which works out tracklists from the sound of sets. If
+          it hasn't got it, the show starts skimming: 6 seconds every 2 minutes (a stop in each track), above the tabs while you use the
+          rest of the app, for Shazam on your phone to hear. With Shazam linked to your Spotify, what it finds comes in by itself.</p>
+        <form class="row" data-form="mix">
+          <input name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+            placeholder="Link to a show" aria-label="Link to one show or mix" required>
+          <button class="primary" type="submit">Find</button>
+        </form>
+        <div class="mix-found small" data-mix-found aria-live="polite"></div>
       </section>
       <section class="card-block" id="youtube">
         <h2>YouTube</h2>
@@ -538,6 +552,10 @@ function onAccountsClick(e) {
     toast(`${dj.name} removed.`);
   }
   if (act === "dj-photos") $("[data-photos]", e.target.closest("form"))?.click();
+  if (act === "skim") {
+    const offer = skimOffers.get(e.target.closest("[data-act]").dataset.offer);
+    if (offer && skimmer.start(offer.mix, offer.dj)) e.target.closest("[data-skim-offer]")?.replaceChildren();
+  }
   if (act === "dj-unpaste") {
     const dj = djs.list().find((d) => djs.key(d) === e.target.closest("[data-dj]")?.dataset.dj);
     if (!dj) return;
@@ -577,6 +595,12 @@ function onAccountsSubmit(e) {
   }
   if (e.target.dataset.form === "paste") {
     savePaste(e);
+    return;
+  }
+  if (e.target.dataset.form === "mix") {
+    e.preventDefault();
+    clearTimeout(mixTimer);
+    findMix(e.target);
     return;
   }
   if (e.target.dataset.form === "youtube") {
@@ -708,6 +732,7 @@ function pasted(form) {
 
 /** While you paste: how many tracks the app found, before you save them. A link to a mix is looked up. */
 function onPasteInput(e) {
+  if (onMixInput(e)) return;
   const form = e.target.closest("[data-form=paste]");
   if (!form) return;
   clearTimeout(linkTimer);
@@ -749,10 +774,122 @@ async function readMixLink(form, link) {
   const hours = mix.seconds > 7200 ? `, and this one's ${Math.floor(mix.seconds / 3600)} h ${Math.round(mix.seconds % 3600 / 60)} min` : "";
   const unread = link.site === "youtube" && !yt.hasKey() ? html` With a free YouTube key (<b>YouTube</b>, below) it can look in the
     video's description and comments too.` : "";
-  render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""} where the app can read it.${unread} If it's in a photo, use
-    <b>Read from photos</b>. Or have the mix listened to: play it with <b>Auto Shazam</b> on, or try
+  const dj = djs.list().find((d) => djs.key(d) === form.dataset.dj);
+  const skimmable = dj && skimmer.playable(mix);
+  if (skimmable) { // ryser.id may have worked it out already; if not, skim it now
+    note.textContent = "No tracklist posted. Asking ryser.id…";
+    const named = await onRyser(mix.audio || mix.url).catch(() => null);
+    if (box.value !== asked) return;
+    if (named) {
+      pasteMix.set(form, { ...mix, tracks: named.tracks, from: "ryser.id", name: mix.name || named.name, credit: named.credit });
+      box.value = named.tracks.map(trackText).join("\n");
+      box.rows = Math.min(16, Math.max(6, named.tracks.length + 1));
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    if (!skimmer.active()) {
+      skimmer.start(mix, dj);
+      render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""}, and ryser.id hasn't got it, so it's skimming now, on the bar
+        above the tabs. Turn on <b>Auto Shazam</b> on your phone; what it finds is saved to ${dj.name}.`);
+      return;
+    }
+  }
+  const offer = skimmable ? skimOffer(mix, dj, "Skim this one instead") : "";
+  render(note, html`No tracklist posted${mix.name ? ` for “${mix.name}”` : ""} where the app can read it${skimmable ? ", and ryser.id hasn't got it" : ""}.${unread} If it's in a photo, use
+    <b>Read from photos</b>.${offer ? html` Another show is skimming: ${offer}` : html` Or have the mix listened to: play it with <b>Auto Shazam</b> on, or try
     <a href="https://trackid.ninja/" target="_blank" rel="noopener">TrackID.ninja</a> (free for 2 hours of mixes a month${hours}),
-    then paste what it finds here.${link.site === "youtube" ? " Keep the link in the box with it, and tapping a track's time plays the set from there." : ""}`);
+    then paste what it finds here.`}${link.site === "youtube" ? " Keep the link in the box with it, and tapping a track's time plays the set from there." : ""}`);
+}
+
+// Skimming a mix for Shazam (skimplayer.js), offered where a link to one has no posted tracklist.
+const skimOffers = new Map(); // a Skim button's number -> {mix, dj}
+let mixTimer = 0;
+
+/** A Skim button for a mix, for a DJ: the tap starts it, so phones let it play. */
+function skimOffer(mix, dj, label = "Skim for Shazam") {
+  const n = String(skimOffers.size + 1);
+  skimOffers.set(n, { mix, dj });
+  if (skimmer.playable(mix).site === "youtube") pv.readyPlayer(); // so it starts on the tap
+  const long = skimmer.howLong(mix);
+  return html`<span class="skim-offer" data-skim-offer><button class="primary" type="button" data-act="skim" data-offer="${n}">${label}</button>
+    <span class="muted">${long ? `${long}, ` : ""}for ${dj.name}</span></span>`;
+}
+
+/**
+ * A show's link in "Find one show's tracks": its posted tracklist is saved under its DJ (added if they're new), or
+ * it's offered for skimming.
+ */
+async function findMix(form) {
+  const out = $("[data-mix-found]", form.parentElement);
+  const text = form.elements.link.value;
+  const link = mixLink(text);
+  if (!link || link.site === "other" || link.site === "mixesdb") {
+    if (text.trim()) out.textContent = "Paste a link to one show: on NTS, Worldwide FM, Mixcloud, SoundCloud or YouTube.";
+    return;
+  }
+  out.textContent = link.site === "worldwidefm" ? "Finding the show on Worldwide FM's Mixcloud…" : "Looking for its tracklist…";
+  let mix;
+  let who;
+  try {
+    mix = await readMix(link);
+    who = await skimmer.whose(mix);
+  } catch (err) {
+    if (form.elements.link.value === text) out.textContent = err.status || err.name === "TypeError" ? "Couldn't look that link up just now. Try again in a minute." : err.message;
+    return;
+  }
+  if (form.elements.link.value !== text) return; // changed meanwhile
+  const { dj, known } = who;
+  if (mix.tracks.length) {
+    if (!known) djs.save([...djs.list(), dj]);
+    await djs.addPasted(dj, mix.tracks, Date.now(), mix.date || Date.now(), { id: mix.id, name: mix.name || undefined, url: mix.url, readAt: mix.readAt });
+    render(out, html`<b>${plural(mix.tracks.length, "track")}</b> from ${mix.from}${mix.name ? `, “${mix.name}”` : ""}, saved to
+      ${dj.name}${known ? "" : ", now one of your DJs"}. <a href="#/djs/${encodeURIComponent(djs.key(dj))}">See them →</a>`);
+    form.reset();
+    drawDjs(form.closest("#view-settings"));
+    return;
+  }
+  if (!skimmer.playable(mix)) {
+    out.textContent = `Nobody's posted a tracklist for ${mix.name ? `“${mix.name}”` : "it"}, and its sound isn't anywhere the app can play.`;
+    return;
+  }
+  out.textContent = "No tracklist posted. Asking ryser.id…";
+  const named = await onRyser(mix.audio || mix.url).catch(() => null);
+  if (form.elements.link.value !== text) return;
+  const see = html`<a href="#/djs/${encodeURIComponent(djs.key(dj))}">See them →</a>`;
+  const newDj = known ? "" : html` <span class="muted">(${dj.name} is added to your DJs when Shazam's finds come in. Wrong name? Tap it on the bar.)</span>`;
+  if (named) { // saved, credited; what it couldn't name can be skimmed
+    if (!known) djs.save([...djs.list(), dj]);
+    await djs.addPasted(dj, named.tracks, Date.now(), mix.date || Date.now(),
+      { id: mix.id, name: mix.name || named.name || undefined, url: mix.url, credit: named.credit });
+    const seconds = mix.seconds || named.seconds;
+    const left = unnamed(seconds, named.known);
+    const rest = left >= 10 * 60 ? skimOffer({ ...mix, seconds, known: named.known, base: named.tracks, credit: named.credit }, dj, "Skim the rest") : "";
+    render(out, html`<b>${plural(named.tracks.length, "track")}</b> named by <a href="${safeUrl(named.credit)}" target="_blank" rel="noopener">ryser.id</a>${
+      mix.name ? `, for “${mix.name}”` : ""}, saved to ${dj.name}${known ? "" : ", now one of your DJs"}. ${see}${
+      rest ? html`<br>It couldn't name ${aboutMinutes(left)} of it. ${rest}` : ""}`);
+    form.reset();
+    drawDjs(form.closest("#view-settings"));
+    return;
+  }
+  const from = mix.shared ? " (from Worldwide FM's Mixcloud)" : "";
+  if (skimmer.active()) { // not over the top of another
+    render(out, html`No tracklist posted for ${mix.name ? html`<b>${mix.name}</b>` : "it"}${from}, and ryser.id hasn't got it. Another show is
+      skimming: ${skimOffer(mix, dj, "Skim this one instead")}${newDj}`);
+    return;
+  }
+  skimmer.start(mix, dj);
+  const long = skimmer.howLong(mix);
+  render(out, html`No tracklist posted for ${mix.name ? html`<b>${mix.name}</b>` : "it"}, and ryser.id hasn't got it, so it's skimming now${from}, on the bar
+    above the tabs${long ? ` (${long})` : ""}. Turn on <b>Auto Shazam</b> on your phone.${newDj}`);
+}
+
+/** As you paste a show's link: looked up once you've stopped typing. */
+function onMixInput(e) {
+  const form = e.target.closest("[data-form=mix]");
+  if (!form) return false;
+  clearTimeout(mixTimer);
+  if (mixLink(form.elements.link.value)) mixTimer = setTimeout(findMix, 500, form);
+  return true;
 }
 
 async function savePaste(e) {
@@ -766,7 +903,7 @@ async function savePaste(e) {
   try {
     const now = Date.now();
     await djs.addPasted(dj, tracks, now, mix?.date || djs.tracklistDate(form.elements.text.value, now) || now,
-      mix ? { id: mix.id, name: mix.name || undefined, url: mix.url, readAt: mix.readAt } : await pastedSet(form.elements.text.value) || {});
+      mix ? { id: mix.id, name: mix.name || undefined, url: mix.url, readAt: mix.readAt, credit: mix.credit } : await pastedSet(form.elements.text.value) || {});
     toast(`Saved ${plural(tracks.length, "track")} for ${dj.name}. They'll show on shop pages.`);
   } catch (err) {
     toast("Couldn't save them on this phone.");
@@ -1523,6 +1660,7 @@ async function checkPricesOnce(r) {
 let nowPlaying = { key: "", via: "" }; // via: "loading" | "preview" | "spotify"
 
 function setPlaying(key, via) {
+  if (key && via !== "skim" && skimmer.active()) skimmer.pause(); // Shazam would hear this instead
   nowPlaying = { key, via };
   if (route.name === "results" && run) renderResults(run, true);
   if (route.name === "bargains") drawBargains(true);
@@ -1533,12 +1671,17 @@ function setPlaying(key, via) {
 
 function stopPlaying() {
   if (nowPlaying.via === "spotify") sp.pause().catch(() => {});
+  else if (nowPlaying.via === "skim") skimmer.pause();
   else pv.stop();
   setPlaying("", "");
 }
 
 pv.listen({
   onStop: (failed, ended) => {
+    if (nowPlaying.via === "skim") { // a set being skimmed
+      skimmer.videoStopped(ended);
+      return false;
+    }
     if (nowPlaying.via !== "preview") return false;
     if (ended && (route.name === "djs" || djView.nonstop()) && djView.ended()) return true; // sampling a show, or playing it non-stop: the next track follows
     setPlaying("", "");
@@ -1546,6 +1689,7 @@ pv.listen({
     return false;
   },
   onProgress: (share, seconds) => {
+    if (seconds != null && nowPlaying.via === "skim" && skimmer.videoTime(seconds, share)) return;
     if (seconds != null) djView.progress(seconds);
     const cover = document.querySelector(`.cover[data-play="${CSS.escape(nowPlaying.key)}"]`);
     cover?.style.setProperty("--played", share.toFixed(3));
@@ -4101,6 +4245,14 @@ function showStock(song, found, target) {
 
 /** "+" on a song: into one of your Spotify playlists (playlists.js). */
 const adder = createAdder({ html, render, raw: (s) => new Html(s), safeUrl, plural, toast, modal: $("#modal"), refresh: () => getIndex(), hush: () => { $("#toast").hidden = true; } });
+
+skimmer.init({
+  toast, setPlaying, stopOthers: stopPlaying,
+  saved: () => {
+    if (route.name === "djs") djView.open(route.arg);
+    if (route.name === "settings") drawDjs($("#view-settings"));
+  },
+});
 
 const djView = createDjView({
   adder,

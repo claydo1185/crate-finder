@@ -6,6 +6,7 @@ import { key as djKey, isNamed, SOURCE_NAMES } from "./djs.js";
 
 /** Where a show is on the web: {href, label}, or null for a tracklist you typed or read from a photo. */
 export function showLink(dj, show) {
+  if (show.credit) return { href: show.credit, label: "ryser.id" }; // its tracks are ryser.id's: its rules ask for the link
   if (show.id.startsWith("mix:")) { // added by its link
     const href = show.url || (show.id.startsWith("mix:youtube:") ? `https://www.youtube.com/watch?v=${show.id.slice(12)}` : `https://${show.id.slice(4)}`);
     const site = /(mixcloud|soundcloud|youtube|nts|mixesdb)\.(?:com|live)/.exec(href)?.[1];

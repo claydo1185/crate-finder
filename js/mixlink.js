@@ -8,6 +8,7 @@ import {
   youtubeSet,
 } from "./djs.js";
 import { hasKey } from "./ytsearch.js";
+import { normalize } from "./match.js";
 
 const MIN_IN_TEXT = 3; // fewer "Artist – Title" lines than this in a description aren't a tracklist
 
@@ -15,8 +16,9 @@ const YT_ID = /^[\w-]{11}$/;
 
 /**
  * The mix a text links to: {site, url, …}, or null when it isn't a link to one. site: "mixcloud" (key),
- * "soundcloud" (short: a phone's share link), "youtube" (id), "nts" (show, episode), "mixesdb" (title) or
- * "other". A link inside shared text ("Listen to … https://…") counts. Pure.
+ * "soundcloud" (short: a phone's share link), "youtube" (id), "nts" (show, episode), "worldwidefm" (slug: an episode on
+ * its own site, which plays from its Mixcloud), "mixesdb" (title) or "other". A link inside shared text ("Listen to …
+ * https://…") counts. Pure.
  */
 export function mixLink(text) {
   const t = (text || "").trim();
@@ -46,6 +48,7 @@ export function mixLink(text) {
   if (host === "nts.live") {
     return parts[0] === "shows" && parts[2] === "episodes" && parts[3] ? { site: "nts", url, show: parts[1], episode: parts[3] } : null;
   }
+  if (host === "worldwidefm.net") return parts[0] === "episode" && parts[1] ? { site: "worldwidefm", url, slug: parts[1] } : null;
   if (host === "mixesdb.com") {
     const title = /^(?:w|db)$/.test(parts[0]) ? parts.slice(1).join("/").replace(/_/g, " ") : "";
     return title && !/^(?:Category|Special|Help|File|Template|User|MixesDB):/i.test(title) ? { site: "mixesdb", url, title } : null;
@@ -55,6 +58,46 @@ export function mixLink(text) {
     if (id) return { site: "youtube", url: `https://www.youtube.com/watch?v=${id}`, id };
   }
   return { site: "other", url };
+}
+
+const dmy = (d, m, y) => `${+d}-${+m}-${+y % 100}`;
+
+/**
+ * What to look for on Mixcloud for a Worldwide FM episode, from its link's last part: "breakfast-club-coco-15-12-2026" ->
+ * {words: "breakfast club coco", date: "15-12-26"}. date: "" when the link has none. Pure.
+ */
+export function episodeSearch(slug) {
+  const m = /^(.*?)-?(\d{1,2})-(\d{1,2})-(\d{4}|\d{2})$/.exec(slug || "");
+  const words = (m ? m[1] : slug || "").replace(/-+/g, " ").trim();
+  return { words, date: m ? `${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}-${m[4].slice(-2)}` : "" };
+}
+
+/**
+ * Of Mixcloud's search results, the station's own upload of an episode (episodeSearch's {words, date}): its key
+ * ("worldwidefm/breakfast-club-coco-coco-maria-15-12-26/"), or "". Its name has the episode's date (however it's
+ * written) and every word of its name. Pure.
+ */
+export function stationUpload(results, user, { words, date }) {
+  const want = normalize(words).split(" ").filter(Boolean);
+  const day = date ? dmy(...date.split("-")) : "";
+  for (const r of results || []) {
+    if (r?.user?.username?.toLowerCase() !== user || !r.key) continue;
+    const name = r.name || "";
+    const dates = [...name.matchAll(/(\d{1,2})[-./](\d{1,2})[-./](\d{2,4})/g)].map((x) => dmy(x[1], x[2], x[3]));
+    const named = ` ${normalize(name)} `;
+    if ((!day || dates.includes(day)) && want.every((w) => named.includes(` ${w} `))) return r.key.replace(/^\/+/, "");
+  }
+  return "";
+}
+
+/** A Worldwide FM episode's upload on Mixcloud, from its link: its link there, or throws when it can't be found. */
+async function onStationMixcloud(link, signal) {
+  const search = episodeSearch(link.slug);
+  const q = new URLSearchParams({ q: `${search.words} ${search.date}`.trim(), type: "cloudcast", limit: "20" });
+  const found = await getJson(`https://api.mixcloud.com/search/?${q}`, signal);
+  const key = stationUpload(found?.data, "worldwidefm", search);
+  if (!key) throw new Error("Couldn't find that show on Worldwide FM's Mixcloud, where it plays. Paste its Mixcloud link instead.");
+  return `https://www.mixcloud.com/${key}`;
 }
 
 /** A link for comparing: the same mix's links are the same, however they're written. Pure. */
@@ -88,16 +131,88 @@ export function mixesdbForms(link) {
 
 const nothing = { tracks: [], date: null, name: "" };
 
-/** What the mix's own page says: {tracks, date, name, from, seconds, readAt}. */
+// ryser.id works out tracklists from the sound of DJ sets: every day for the big channels' sets, and for sets people
+// run there. Its public lookup (by a set's link) is free, needs no key and answers any site, 60 times a minute. Its
+// rules: link back to the set's page there, and don't pass what it found off as the app's own.
+const RYSER = "https://ryser.id/api/public";
+const RYSER_WAIT_MS = 8000;
+
+/**
+ * The tracks in ryser.id's answer for a set: {name, credit, seconds, tracks, known}. credit: the set's page there;
+ * tracks: [{artist, title, at}], at in seconds; known: the stretches they cover, [[start, end]] seconds. Pure.
+ */
+export function ryserTracks(set) {
+  const rows = (Array.isArray(set?.tracks) ? set.tracks : [])
+    .filter((t) => t?.status === "matched" && String(t.artist || "").trim() && String(t.title || "").trim())
+    .map((t) => ({ artist: String(t.artist).trim(), title: String(t.title).trim(), start: Number(t.start_seconds), end: Number(t.end_seconds) }))
+    .filter(isNamed);
+  return {
+    name: set?.title || "", credit: /^https:\/\/ryser\.id\//.test(set?.url || "") ? set.url : "", seconds: Number(set?.duration_seconds) || 0,
+    tracks: rows.map(({ artist, title, start }) => ({ artist, title, ...(Number.isFinite(start) ? { at: Math.round(start) } : {}) })),
+    known: rows.filter((t) => Number.isFinite(t.start) && t.end > t.start).map((t) => [t.start, t.end]),
+  };
+}
+
+/**
+ * ryser.id's tracklist for a set, by its link (Mixcloud, SoundCloud or YouTube), as ryserTracks gives it; null when it
+ * hasn't got one, or can't be asked just now. Two requests when it has.
+ */
+export async function onRyser(url, { signal } = {}) {
+  if (!url) return null;
+  const ask = new AbortController();
+  const timer = setTimeout(() => ask.abort(), RYSER_WAIT_MS);
+  const stopAsking = () => ask.abort();
+  signal?.addEventListener("abort", stopAsking, { once: true });
+  const read = async (address) => {
+    const res = await fetch(address, { signal: ask.signal, credentials: "omit" });
+    return res.ok ? res.json() : null; // 404: it hasn't got it; 429: asked too often
+  };
+  try {
+    const found = await read(`${RYSER}/search?url=${encodeURIComponent(url)}`);
+    if (!found?.found || !found.set?.id || !(found.set.identified_tracks > 0)) return null;
+    const body = await read(`${RYSER}/sets/${encodeURIComponent(found.set.id)}`);
+    const got = ryserTracks(body?.tracks ? body : body?.set);
+    if (!got.credit) got.credit = /^https:\/\/ryser\.id\//.test(found.set.url || "") ? found.set.url : "https://ryser.id/";
+    return got.tracks.length ? got : null;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stopAsking);
+  }
+}
+
+/** Of the places a show's sound is, the best to skim: SoundCloud before Mixcloud, which caps how often free listeners jump ahead. */
+function playsFrom(urls) {
+  const on = (site) => urls.find((u) => mixLink(u)?.site === site);
+  return on("soundcloud") || on("mixcloud") || "";
+}
+
+/** A YouTube video's title and channel, which YouTube gives without a key: {name, uploader}. */
+async function aboutVideo(link, signal) {
+  const about = await getJson(`https://www.youtube.com/oembed?${new URLSearchParams({ format: "json", url: link.url })}`, signal)
+    .catch((err) => { if (err.name === "AbortError") throw err; return null; }); // only a name: not worth failing over
+  return { ...nothing, name: about?.title || "", uploader: about?.author_name || "" };
+}
+
+/**
+ * What the mix's own page says: {tracks, date, name, from, seconds, readAt, uploader, audio}. uploader: who put it up;
+ * audio: for an NTS show, its link on Mixcloud or SoundCloud, where it plays.
+ */
 async function onItsPage(link, signal) {
   if (link.site === "nts") {
     const ep = await getJson(nts(`${encodeURIComponent(link.show)}/episodes/${encodeURIComponent(link.episode)}`), signal);
-    return { tracks: ntsTracks(ep.embeds?.tracklist).filter(isNamed), date: Date.parse(ep.broadcast) || null, name: ep.name || "", from: "NTS" };
+    return {
+      tracks: ntsTracks(ep.embeds?.tracklist).filter(isNamed), date: Date.parse(ep.broadcast) || null, name: ep.name || "", from: "NTS",
+      uploader: "NTS", audio: playsFrom((ep.audio_sources || []).map((a) => a?.url)),
+    };
   }
-  if (link.site === "youtube" && hasKey()) {
+  if (link.site === "youtube") {
+    if (!hasKey()) return aboutVideo(link, signal);
     const set = await youtubeSet(link.id, signal);
     if (!set) throw Object.assign(new Error("Not found."), { status: 404 });
-    return { ...set, from: set.by === "comment" ? "YouTube, in a comment" : "YouTube", readAt: Date.now() };
+    return { ...set, from: set.by === "comment" ? "YouTube, in a comment" : "YouTube", readAt: Date.now(), uploader: set.channel || "" };
   }
   if (link.site !== "mixcloud" && link.site !== "soundcloud") return nothing;
   const inText = (text) => {
@@ -109,12 +224,13 @@ async function onItsPage(link, signal) {
     const listed = mixcloudTracks(show).filter(isNamed);
     return {
       tracks: listed.length ? listed : inText(show.description), date: Date.parse(show.created_time) || null,
-      name: show.name || "", from: "Mixcloud", seconds: show.audio_length || 0,
+      name: show.name || "", from: "Mixcloud", seconds: show.audio_length || 0, uploader: show.user?.name || "",
     };
   }
   const track = await getJson(`https://soundcloud.com/oembed?${new URLSearchParams({ format: "json", url: link.url })}`, signal);
   return {
     tracks: inText(track.description), date: tracklistDate(`${track.title}\n${track.description}`), name: track.title || "", from: "SoundCloud",
+    uploader: track.author_name || "",
   };
 }
 
@@ -142,9 +258,11 @@ async function onMixesdb(link, signal) {
 
 /**
  * A mix's posted tracklist, from whichever has more of it: {id, url, tracks, date, name, from, seconds,
- * readAt}. readAt: when YouTube was read, if that's where it's from. tracks is empty when nobody has posted one (from is then ""). Throws when there's none and a site couldn't be read.
+ * readAt, uploader, audio}. readAt: when YouTube was read, if that's where it's from. tracks is empty when nobody has
+ * posted one (from is then ""). uploader and audio as onItsPage says. Throws when there's none and a site couldn't be read.
  */
 export async function readMix(link, { signal } = {}) {
+  if (link.site === "worldwidefm") return { ...await readMix(mixLink(await onStationMixcloud(link, signal)), { signal }), shared: link.url };
   const [page, wiki] = await Promise.allSettled([onItsPage(link, signal), onMixesdb(link, signal)]);
   if (page.status === "rejected" && page.reason?.status === 404) throw new Error("That link doesn't lead to a mix.");
   const [a, b] = [page.value || nothing, wiki.value || nothing];
@@ -152,6 +270,6 @@ export async function readMix(link, { signal } = {}) {
   if (!best.tracks.length && (page.reason || wiki.reason)) throw page.reason || wiki.reason; // it may be on the one that failed
   return {
     id: `mix:${linkKey(link.url)}`, url: link.url, tracks: best.tracks, date: a.from === "NTS" ? a.date : b.date || a.date, name: a.name || b.name,
-    from: best.tracks.length ? best.from : "", seconds: a.seconds || 0, readAt: best.readAt,
+    from: best.tracks.length ? best.from : "", seconds: a.seconds || 0, readAt: best.readAt, uploader: a.uploader || "", audio: a.audio || "",
   };
 }

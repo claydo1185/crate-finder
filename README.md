@@ -119,11 +119,33 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      **Paste a mix's link** (Mixcloud, SoundCloud, YouTube, NTS or MixesDB) in the same box and the app
      looks for its posted tracklist: on the mix's own page (NTS's tracklist, or a Mixcloud or SoundCloud
      description; with a YouTube key, a video's description and comments) and on MixesDB, which can be
-     searched by a mix's link. A Mix Machina set's link counts as its YouTube video's. It doesn't listen to the mix:
-     that needs a music recognition service's song library, and they charge. When nobody has posted a
-     tracklist it says so and where else to look (photos, Auto Shazam, TrackID.ninja, whose copied lists
-     paste in cleanly). SoundCloud's short share links can't be looked up in full. Leave a YouTube link in the
-     box with a tracklist you paste, and its times play the set (below).
+     searched by a mix's link. A Mix Machina set's link counts as its YouTube video's. When nobody has posted a
+     tracklist it offers **Skim for Shazam** (below). SoundCloud's short share links can't be looked up in
+     full. Leave a YouTube link in the box with a tracklist you paste, and its times play the set (below).
+     **Find one show's tracks** (Settings → DJs) takes any one show's link: NTS, Worldwide FM, Mixcloud,
+     SoundCloud or YouTube. An NTS or Worldwide FM page is followed to where its sound is (NTS gives its
+     SoundCloud or Mixcloud copy; Worldwide FM's is found on its Mixcloud by name and date). A posted
+     tracklist is saved under the show's DJ at once. The DJ is worked out from the show (an NTS host, a
+     Mixcloud uploader who isn't a station, or the name in the title, like "Bear Winder | Planet Wax") and
+     added to your DJs if they're new; tap the name on the bar to correct it.
+     **ryser.id** comes next when nobody's posted a tracklist: it works out tracklists from the sound of sets (every
+     day for big channels like Boiler Room's, and for sets people run there), and its public lookup is free. If it
+     has the show, its tracks are saved under the DJ at once, with a link to the set's page on ryser.id (its rules
+     ask for that); if it named less than all of it (10 or more minutes left), **Skim the rest** skims only the
+     stretches it couldn't name. If it hasn't got the show, skimming starts straight away (or, if another show is
+     skimming, it offers to swap). The same happens for a show's link pasted under one DJ.
+     **Skim for Shazam** is for shows nobody posted a tracklist for. The show plays in its own site's player
+     (Mixcloud's, SoundCloud's or YouTube's) on a bar above the tabs, so the rest of the app carries on, and
+     it hears 6 seconds every 2 minutes: in a DJ set each track plays 4 to 6 minutes with blends either side,
+     so a stop lands in the clear part of almost every track, and Shazam needs about 5 seconds of it. It
+     starts at 0:30 (past the station's jingle) and leaves out the last half-minute. A 2-hour show takes
+     about 8 minutes. Turn on **Auto Shazam** on your phone, near the speaker. With Shazam linked to Spotify
+     (in Shazam's settings), what it finds lands in its **My Shazam Tracks** playlist; the app reads that
+     every 10 seconds, saves the finds under the DJ, and jumps on
+     past each song found (by its length). Finds arriving up to 20 minutes after the skim ends still count.
+     Any other sound in the app pauses it. The app doesn't listen to the sound itself: recognition needs a
+     song library, and the services that have one charge (sites like ryser.id or Setlist.ID do whole mixes
+     that way, mostly paid).
      **Read from photos** reads a typed tracklist in photos, like Luke Una's Instagram carousels: save
      the photos (or screenshot them), tap it and pick them all. Tesseract (vendor/tesseract, about 6 MB,
      loaded the first time) reads them on the phone; coloured ink is faded so handwritten notes drop
@@ -302,6 +324,11 @@ as on Discogs.
 - **Webshops on a shop's own domain** (like store.fanatico.au) work only once added to the app: to
   `OWN_DOMAINS` in `js/commonground.js` and to `connect-src` in `index.html`'s security policy (a test
   checks the two agree). Addresses ending in common-ground.io work for any shop.
+- **Mixcloud lets free listeners jump ahead only about 6 times** (Mixcloud Premium removes the limit).
+  After that a skim plays the show straight on, with Shazam still listening, and asks Mixcloud again
+  every 10 minutes, so a Mixcloud show takes nearly its full length. The app plays NTS shows from their
+  SoundCloud copy when there is one; SoundCloud and YouTube allowed every jump in tests. The app keeps
+  to the limit: it's part of Mixcloud's music licences.
 - Discogs stock can be in the shop's storage or already sold in person. The staff card has the
   catalogue number to ask about.
 
@@ -312,7 +339,8 @@ local storage and sent only to Discogs and Spotify. When you tap a cover, the re
 title are sent to Deezer's search to find the preview; if Deezer has none, YouTube is asked whether the
 record's videos still play, and plays one in its privacy-enhanced player. Your DJs' shows are read from NTS, Mixcloud and
 Do!! You!!!'s track ID log, which see only which shows or days are asked for; with a YouTube key, YouTube is
-asked for sets by their names. A shop's webshop is read straight from the
+asked for sets by their names. A show's link you paste that has no posted tracklist is looked up on ryser.id
+(the link only: nothing about you, and no cookies). A shop's webshop is read straight from the
 webshop, as your browser would; nothing about you is sent. (The Discogs token goes in the request address,
 which Discogs supports, because sending it as a header makes browsers send twice as many requests.) There's no server, account or tracking.
 When you scan a record, the camera's pictures and label photos are read on your phone and never sent anywhere:

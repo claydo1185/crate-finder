@@ -1356,3 +1356,69 @@ body.in-pocket .yt-bar, body.in-pocket .toast { display: none; }
 .sp-log summary { cursor: pointer; font-weight: 600; }
 .sp-log ol { padding-left: 1.2em; overflow-wrap: anywhere; }
 .sp-log li { margin: 0.4em 0; }
+
+/* The skim bar: a mix playing a few seconds of every minute for Shazam to hear (js/skimplayer.js). Above the
+   tabs like the YouTube player, and there while you use the rest of the app. */
+:root { --skim-bar-h: 44px; }
+.skim-dock { order: 1; flex: none; background: #0b0b0b; color: #f3f1ea; border-top: 3px solid #c8f53a; color-scheme: dark; }
+.skim-dock[hidden] { display: none; }
+.skim-bar { display: flex; align-items: center; gap: 10px; height: var(--skim-bar-h); padding-left: 12px; }
+.skim-tag {
+  flex: none;
+  background: #c8f53a;
+  color: #0b0b0b;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 6px 2px;
+}
+.skim-dock[data-state="on"] .skim-tag { animation: skim-pulse 1.6s ease-in-out infinite; }
+@keyframes skim-pulse { 50% { background: #f3f1ea; } }
+@media (prefers-reduced-motion: reduce) { .skim-dock[data-state="on"] .skim-tag { animation: none; } }
+.skim-what { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.15; }
+.skim-what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-size: 1rem; letter-spacing: 0.02em; text-transform: uppercase; }
+.skim-what > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9d988d; font-size: 0.76rem; }
+.skim-dock .skim-who {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #c8f53a;
+  font: inherit;
+  font-weight: 700;
+}
+.skim-dock .skim-go, .skim-dock .skim-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: var(--skim-bar-h);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid #2b2b2b;
+  border-radius: 0;
+  background: none;
+  color: #f3f1ea;
+  font-size: 1rem;
+  line-height: 1;
+}
+.skim-dock .skim-x { font-size: 1.6rem; }
+.skim-dock .skim-go:active, .skim-dock .skim-x:active { background: #c8f53a; color: #0b0b0b; }
+.skim-dock .skim-go:disabled { opacity: 0.4; }
+.skim-line { display: block; height: 2px; background: #2b2b2b; }
+.skim-line i { display: block; height: 100%; width: 0; background: #c8f53a; transition: width 0.4s; }
+.skim-frame iframe { display: block; width: 100%; border: 0; }
+.skim-frame:empty { display: none; }
+body.skim-open .toast { bottom: calc(var(--tabs-h) + var(--safe-b) + var(--skim-bar-h) + 80px); }
+body.skim-open.yt-open .toast { bottom: calc(var(--tabs-h) + var(--safe-b) + var(--skim-bar-h) + var(--yt-bar-h) + var(--yt-frame-h) + 20px); }
+@media (min-width: 700px) {
+  body.skim-open .yt-dock { bottom: calc(var(--tabs-h) + var(--safe-b) + var(--skim-bar-h) + 80px); }
+}
+
+.mix-find-head { margin: 22px 0 6px; }
+.mix-found:not(:empty) { margin-top: 10px; }
+.skim-offer { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.skim-offer .primary { min-height: 40px; padding: 0 14px; }
