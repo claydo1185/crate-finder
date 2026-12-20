@@ -6,11 +6,13 @@
 // a wiki of DJ sets' tracklists, adds every DJ's sets by their name (club nights, Essential Mixes,
 // podcasts): see mixesdbSets. With your own YouTube key, so do the tracklists people post under a DJ's
 // sets on YouTube: see videoTracks. For DJs who only post tracklists on Facebook or Instagram (Luke Una), you
-// paste them, or read them from photos (ocr.js): see parseTracklist.
+// paste them, or read them from photos (ocr.js): see parseTracklist. Fans who keep a Spotify playlist of a
+// DJ's show add songs from each one a few days after it, so those dates name a show's songs: see fanlists.js.
 
 import { prefs, idb } from "./store.js";
 import { artistParts, normalize } from "./match.js";
 import * as yt from "./ytsearch.js";
+import { fanShows } from "./fanlists.js";
 
 /** Followed until you change the list in Settings. */
 export const DEFAULT_DJS = [
@@ -33,7 +35,7 @@ const NTS_PAGE = 12; // NTS gives at most 12 episodes a request
 const REFRESH_MS = 6 * 3600e3; // look for new shows after 6 hours
 const RETRY_MS = 5 * 60e3; // sooner when some couldn't be read
 const RECHECK_EMPTY_MS = 3 * 864e5; // a show's tracklist can go up a few days after it airs
-export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB", youtube: "YouTube" };
+export const SOURCE_NAMES = { nts: "NTS", mixcloud: "Mixcloud", trackid: "Do!! You!!!", pasted: "Pasted", mixesdb: "MixesDB", youtube: "YouTube", fans: "Fans' playlists" };
 const MIXESDB = "https://www.mixesdb.com/w/api.php";
 const DETAILS = 2; // bump when saved shows gain details (2: artwork, genres, when a track was played, its ISRC)
 const SETS_YEARS = 2; // what they play now; an older namesake's sets stay out too (there's a drum & bass Macca)
@@ -673,9 +675,11 @@ export function sameShow(a, b) {
  * (or a mix you added by its link) is left out: MixesDB lists NTS shows too. A video's date is when it was
  * put up, so only its tracks say whether it's one of the others. mixesdb says what MixesDB had: their
  * category's name, "" when it has none, missing when it hasn't been checked yet. youtube says whether YouTube
- * was read: "read", why it couldn't be, or missing when it hasn't been (or there's no key).
+ * was read: "read", why it couldn't be, or missing when it hasn't been (or there's no key). Fans' picks from
+ * Spotify (fanlists.js) fill in shows nobody's posted a tracklist for; fans says what was read: {lists, error},
+ * missing when it wasn't (not signed in to Spotify, or a one-word name).
  */
-async function withExtras(dj, data, mx, tube) {
+async function withExtras(dj, data, mx, tube, fans) {
   const pasted = await pastedShows(dj);
   const theirs = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
   const sets = (mx?.shows || []).filter((x) => !theirs.some((show) => sameShow(x, show)));
@@ -683,10 +687,14 @@ async function withExtras(dj, data, mx, tube) {
   for (const x of tube?.shows || []) {
     if (![...theirs, ...sets, ...videos].some((show) => show.id === `mix:${x.id}` || sameTracks(x, show))) videos.push(x);
   }
-  if (!pasted.length && !mx && !tube) return data;
+  const listed = [...theirs, ...sets, ...videos, ...pasted].filter((show) => show.tracks.length);
+  const picks = ownTracklists(data) ? [] // their station posts tracklists (NTS): fans' picks would only be a guess at less
+    : (fans?.shows || []).filter((x) => !listed.some((show) => sameShow(x, show))); // a real tracklist beats fans' picks
+  if (!pasted.length && !mx && !tube && !fans) return data;
   return {
-    at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...videos, ...pasted],
+    at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...videos, ...picks, ...pasted],
     mixesdb: mx ? mx.category || "" : undefined, youtube: tube ? tube.error || "read" : undefined,
+    fans: fans ? { lists: fans.lists || [], ...(fans.error ? { error: fans.error } : {}) } : undefined,
   };
 }
 
@@ -712,17 +720,22 @@ export function forgetPasted(dj) {
   return idb.del(`${key(dj)}:pasted`).catch(() => {});
 }
 
+/** Whether a DJ's own shows come with tracklists (NTS, Do!! You!!!'s log), so fans' playlists aren't needed. */
+const ownTracklists = (data) => (data?.shows || []).some((show) => show.tracks.length);
+
 export async function load(dj, opts = {}) {
   const k = key(dj);
   if (!loading.has(k)) {
-    loading.set(k, Promise.allSettled([loadNow(dj, opts), mixesdbShows(dj, opts), youtubeShows(dj, opts)]).finally(() => loading.delete(k)));
+    const main = loadNow(dj, opts);
+    const fans = main.catch(() => null).then((data) => (ownTracklists(data) ? null : fanShows(dj, `${k}:fans`, opts)));
+    loading.set(k, Promise.allSettled([main, mixesdbShows(dj, opts), youtubeShows(dj, opts), fans]).finally(() => loading.delete(k)));
   }
-  const [main, mx, tube] = await loading.get(k);
+  const [main, mx, tube, fans] = await loading.get(k);
   let data;
   if (main.status === "fulfilled") data = main.value;
   else if (main.reason?.name === "AbortError") throw main.reason;
   else data = { at: 0, shows: [], error: main.reason?.message || "Couldn't read it." }; // the others and what you pasted still count
-  return withExtras(dj, data, mx.value || null, tube.value || null);
+  return withExtras(dj, data, mx.value || null, tube.value || null, fans.value || null);
 }
 
 async function loadNow(dj, { signal, fresh = false } = {}) {
@@ -762,14 +775,15 @@ async function loadNow(dj, { signal, fresh = false } = {}) {
 
 /** What's saved, without reading anything. */
 export async function saved(dj) {
-  const [data, mx, tube] = await Promise.all([
+  const [data, mx, tube, fans] = await Promise.all([
     idb.get(key(dj)).catch(() => null), idb.get(`${key(dj)}:mixesdb`).catch(() => null), youtubeSaved(dj),
+    idb.get(`${key(dj)}:fans`).catch(() => null),
   ]);
-  return withExtras(dj, data, mx, tube);
+  return withExtras(dj, data, mx, tube, fans);
 }
 
 export function forget(dj) {
-  const saved = [key(dj), `${key(dj)}:mixesdb`, `${key(dj)}:youtube`];
+  const saved = [key(dj), `${key(dj)}:mixesdb`, `${key(dj)}:youtube`, `${key(dj)}:fans`];
   return Promise.all([...saved.map((k) => idb.del(k).catch(() => {})), forgetPasted(dj)]);
 }
 

@@ -205,6 +205,7 @@
 .face.type > span:not(.tag) { font-size: calc(var(--sleeve) * 0.125); line-height: 1; }
 .face.type.mixesdb { background: repeating-radial-gradient(circle at 100% 100%, rgba(11, 11, 11, 0.16) 0 1px, transparent 1px 9px), #c8f53a; color: #0b0b0b; }
 .face.type.pasted { background: repeating-radial-gradient(circle at 100% 100%, rgba(11, 11, 11, 0.14) 0 1px, transparent 1px 9px), #f1efe8; color: #0b0b0b; }
+.face.type.fans { background: repeating-radial-gradient(circle at 100% 100%, rgba(11, 11, 11, 0.16) 0 1px, transparent 1px 9px), #1ed760; color: #0b0b0b; }
 .face.type.nts, .face.type.mixcloud { background: repeating-radial-gradient(circle at 100% 100%, rgba(11, 11, 11, 0.2) 0 1px, transparent 1px 9px), #ff6b3d; color: #0b0b0b; }
 
 /* The record: out of its sleeve at the front of the crate, turning at 33⅓ while you hear the show. */
@@ -238,6 +239,8 @@
 .show-head h2 { font-size: 1.9rem; line-height: 0.95; margin: 0 0 7px; text-wrap: balance; overflow-wrap: anywhere; }
 .show-facts { margin: 0; font-family: var(--mono); font-size: 0.72rem; line-height: 1.6; text-transform: uppercase; letter-spacing: 0.02em; color: var(--muted); }
 .show-facts b { color: var(--ink); }
+.show-facts .fan-note { display: inline-block; margin-top: 4px; font-family: var(--body); font-size: 0.78rem; line-height: 1.4; text-transform: none; letter-spacing: 0; }
+.show-facts .fan-note a { color: var(--ink); }
 .show-facts .lit { background: var(--signal); color: var(--signal-ink); padding: 1px 4px; white-space: nowrap; }
 .show-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 14px; }
 .show-acts > * { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 11px 10px 9px !important; font-size: 1.05rem !important; white-space: nowrap; text-decoration: none; }

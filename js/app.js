@@ -658,10 +658,11 @@ function djStatus(dj, data) {
   const where = djs.SOURCE_NAMES[dj.source] || dj.source;
   if (!data) return "Reading their shows…";
   const shows = data.shows || [];
-  const theirs = shows.filter((s) => !s.pasted && !s.mixesdb && !s.youtube);
+  const theirs = shows.filter((s) => !s.pasted && !s.mixesdb && !s.youtube && !s.fans);
   const read = theirs.filter((s) => s.tracks.length);
   const mixes = shows.filter((s) => s.mixesdb && s.tracks.length);
   const videos = shows.filter((s) => s.youtube);
+  const picked = shows.filter((s) => s.fans);
   const pasted = shows.filter((s) => s.pasted);
   const count = (list) => list.reduce((n, s) => n + s.tracks.length, 0);
   const parts = [];
@@ -681,6 +682,9 @@ function djStatus(dj, data) {
     parts.push(`YouTube: ${plural(count(videos), "track")} from ${plural(videos.length, "set")}, latest ${shortDate(Math.max(...videos.map((s) => s.date)))}`);
   } else if (data.youtube && !djs.searchable(dj)) parts.push("Too common a name to search YouTube for: paste a set's link instead");
   else if (data.youtube) parts.push(data.youtube === "read" ? "No YouTube sets with a tracklist" : "Couldn't check YouTube");
+  if (picked.length) {
+    parts.push(`Fans' Spotify playlists: ${plural(count(picked), "song")} from ${plural(picked.length, "show")}, latest ${shortDate(Math.max(...picked.map((s) => s.date)))}`);
+  } else if (data.fans?.error) parts.push("Couldn't check fans' Spotify playlists");
   if (pasted.length) parts.push(`${plural(count(pasted), "track")} pasted, from ${plural(pasted.length, "tracklist")}`);
   else if (dj.source === "pasted" && !mixes.length && !videos.length) parts.push("Paste a tracklist to start");
   return parts.join(" · ");

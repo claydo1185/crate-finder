@@ -15,6 +15,7 @@ export function showLink(dj, show) {
   if (show.pasted) return null;
   if (show.mixesdb) return { href: `https://www.mixesdb.com/w/index.php?curid=${show.id.replace("mixesdb:", "")}`, label: "MixesDB" };
   if (show.youtube) return { href: `https://www.youtube.com/watch?v=${show.id.replace("youtube:", "")}`, label: "YouTube" };
+  if (show.fans) return show.url ? { href: show.url, label: "Mixcloud" } : null; // the show itself; the fans are credited by name
   const label = SOURCE_NAMES[dj.source];
   if (dj.source === "nts") return { href: `https://www.nts.live/shows/${encodeURIComponent(dj.slug)}/episodes/${encodeURIComponent(show.id)}`, label };
   if (dj.source === "mixcloud") return { href: `https://www.mixcloud.com${show.id}`, label };
@@ -23,7 +24,9 @@ export function showLink(dj, show) {
 
 /**
  * Your DJs' shows that have tracklists, newest first: [{key, dj, djName, name, date, art, genres, link, source,
- * video, tracks}]. video: the set's own on YouTube (its id), when that's where it is. pairs: [{dj, data}], data as djs.load gives it. Tracks nobody named ("ID - ID") are left out.
+ * video, fans, tracks}]. video: the set's own on YouTube (its id), when that's where it is. fans: the Spotify
+ * playlists its songs came from, when fans picked them out ([{name, owner, url, songs}]), else null. pairs:
+ * [{dj, data}], data as djs.load gives it. Tracks nobody named ("ID - ID") are left out.
  */
 export function showsOf(pairs) {
   const out = [];
@@ -34,8 +37,8 @@ export function showsOf(pairs) {
       out.push({
         key: `${djKey(dj)}/${show.id}`, dj: djKey(dj), djName: dj.name, name: show.name || "Untitled show", date: show.date,
         art: show.art || "", genres: show.genres || [], link: showLink(dj, show),
-        source: show.mixesdb ? "mixesdb" : show.youtube ? "youtube" : show.pasted ? "pasted" : dj.source,
-        video: /^(?:mix:)?youtube:([\w-]{11})$/.exec(show.id)?.[1] || "", tracks,
+        source: show.mixesdb ? "mixesdb" : show.youtube ? "youtube" : show.fans ? "fans" : show.pasted ? "pasted" : dj.source,
+        video: /^(?:mix:)?youtube:([\w-]{11})$/.exec(show.id)?.[1] || "", fans: show.fans || null, tracks,
       });
     }
   }

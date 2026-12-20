@@ -331,7 +331,9 @@ export function createDjView(app) {
   function facts(s) {
     const here = new Set(s.tracks.map(songKey).filter((k) => inShops(songs.get(k)).length)).size;
     return html`${station.key === ALL ? html`<b>${s.djName}</b> · ` : ""}${day(s.date, true)} · ${plural(new Set(s.tracks.map(songKey)).size, "track")}${
-      here ? html` · <b class="lit">${here} in your shops</b>` : ""}${s.genres.length ? html`<br>${s.genres.join(" / ")}` : ""}`;
+      here ? html` · <b class="lit">${here} in your shops</b>` : ""}${s.genres.length ? html`<br>${s.genres.join(" / ")}` : ""}${
+      s.fans ? html`<br><span class="fan-note">Songs fans added to their Spotify playlists after it, so only some of the show: ${
+        s.fans.map((f, i) => html`${i ? ", " : ""}<a href="${safeUrl(f.url)}" target="_blank" rel="noopener" title="${f.owner ? `By ${f.owner}` : ""}">${f.name.trim() || f.owner}</a>`)}</span>` : ""}`;
   }
 
   const songsIn = (s) => [...new Set(s.tracks.map(songKey))].map((k) => songs.get(k));
