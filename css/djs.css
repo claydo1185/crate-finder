@@ -171,7 +171,8 @@
 @media (prefers-color-scheme: dark) { .face { box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7); outline-color: #2b2b2b; } }
 .face img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .face::after { content: ""; position: absolute; inset: 0; background: #0b0b0b; opacity: calc(var(--away, 0) * 0.38); } /* those at the side in shade */
-.tag {
+/* A sleeve's date, in its corner. Only on sleeves: My shops' "Best bet" is a .tag too. */
+.face .tag {
   position: absolute;
   left: 0;
   bottom: 0;
@@ -187,7 +188,7 @@
   text-transform: uppercase;
   letter-spacing: 0.02em;
 }
-.tag b { display: block; color: #c8f53a; }
+.face .tag b { display: block; color: #c8f53a; }
 /* No artwork: the sleeve is set in type, its date as big as it goes. */
 .face.type {
   display: flex;
