@@ -493,3 +493,23 @@ export function searchMatches(text, terms) {
   if (!terms.length) return false;
   return terms.every((t) => text.includes(` ${t}`) || (/\d/.test(t) && text.slice(text.lastIndexOf(" ")).includes(t)));
 }
+
+/**
+ * What to search My shops for to find the copies of a DJ's track in your shops (listings: the copies it
+ * matched). A tracklist can spell a name differently from the shop ("Eagles Pray" for Discogs' "Eagles
+ * Prey"): matching forgives that, but the search wants every word, so the shop's own spelling is used
+ * when the DJ's doesn't find every copy. The first wording that finds them all, else the one that finds most.
+ */
+export function stockQuery(song, listings) {
+  const own = listings.map((l) => `${cleanDiscogsArtist(l.artist)} ${cleanTitle(l.title)}`.trim());
+  const tries = [...new Set([`${song.artist} ${cleanTitle(song.title)}`.trim(), ...own])];
+  let best = tries[0];
+  let most = -1;
+  for (const q of tries) {
+    const terms = searchTerms(q);
+    const found = listings.filter((l) => searchMatches(searchText(l), terms)).length;
+    if (found === listings.length) return q;
+    if (found > most) [best, most] = [q, found];
+  }
+  return best;
+}

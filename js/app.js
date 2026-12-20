@@ -9,7 +9,7 @@ import * as yt from "./ytsearch.js";
 import { createWelcome, lookingAround } from "./welcome.js";
 import {
   buildIndex, matchInventory, summarize, parseDiscogsShop, siteDomain, normalize, SORTS, sortBy, listingSortValue,
-  FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant, searchTerms, searchText, searchMatches,
+  FORMATS, formatKind, inFormat, cleanTitle, buildWantIndex, matchWant, searchTerms, searchText, searchMatches, stockQuery,
 } from "./match.js";
 import {
   priceVerdict, gradeOf, CONDITION_PREMIUM, GRADE_NAMES, bargainVerdict, huntScore, CHEAPEST_GRADES, POSTAGE, discount, ungraded, guideDiscount,
@@ -4272,7 +4272,7 @@ async function djFinds() {
 /** A track's record in your shops: its card, or My shops' search when more than one shop has it. */
 function showStock(song, found, target) {
   if (new Set(found.map((x) => x.shop.key)).size > 1) {
-    search.q = `${song.artist} ${cleanTitle(song.title)}`;
+    search.q = stockQuery(song, found.map((x) => x.listing)); // in the shops' spelling, which can differ from the DJ's
     go("#/shops");
     return;
   }

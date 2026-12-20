@@ -294,6 +294,24 @@ test("record search finds artist, title, label and catalogue number", () => {
   assert.ok(finds("lp002", l)); // digits can be anywhere in the catalogue number
 });
 
+test("a DJ's track misspelt in their list is still found by My shops' search", () => {
+  const { stockQuery, cleanTitle: clean } = matchExports;
+  // Luke Una's list says "Eagles Pray"; the record is Eagles Prey's. The record match forgives it...
+  const song = { artist: "Eagles Pray", title: "Tonto's Drum" };
+  const idx = buildIndex([T(song.title, [song.artist], song.title, { type: "single" })]);
+  const a = { artist: "Eagles Prey", title: "Tonto's Drum", label: "Gems", catno: "GEMS004", seller: "a", id: 1 };
+  const b = { artist: "Eagles Prey (2)", title: "Tonto's Drum (Remixes)", label: "Gems", catno: "GEMS 004", seller: "b", id: 2 };
+  assert.equal(matchListing(a, idx)?.sure, true);
+  // ...but the search wants every word, so the DJ's spelling finds neither copy. The shops' spelling finds both.
+  const finds = (q, l) => searchMatches(searchText(l), searchTerms(q));
+  assert.ok(!finds(`${song.artist} ${clean(song.title)}`, a));
+  const q = stockQuery(song, [a, b]);
+  assert.equal(q, "Eagles Prey Tonto's Drum");
+  assert.ok(finds(q, a) && finds(q, b));
+  // Spelt the same, the DJ's own words are kept.
+  assert.equal(stockQuery({ artist: "Burial", title: "Untrue" }, [{ artist: "Burial", title: "Untrue", label: "Hyperdub", catno: "HDBLP002" }]), "Burial Untrue");
+});
+
 test("Spotify: the song itself, the right version of it, or a song from the record", () => {
   const { pickSpotifySong } = matchExports;
   const t = (id, name, artists, album) => ({ id, name, artists: artists.map((a) => ({ name: a })), album: { name: album, uri: `spotify:album:${album}` } });
