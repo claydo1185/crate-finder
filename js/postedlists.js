@@ -89,6 +89,64 @@ The Kay Gees - Latican Funk (Lukeuna Re-Edit)
 N. Astaria - Telmo San`,
       },
       {
+        date: "2026-08-12", // his sheet is headed 8th July, but the post (with a screenshot of "Luke Una // 12-08-26") is this show's
+        post: "https://www.instagram.com/p/DcDUd_xiBQc/", // handwritten: a Ron Trent promo, a Moby cover on 7", and two lines too hard to read, are left out
+        lines: `Yasuko Agawa - L.A. Night (Ambient Mix)
+David Crosby - Orleans
+David Crosby - I'd Swear There Was Somebody Here
+Chêne Noir - La Musique Des Amants
+Longineu Parsons - Spaced
+Arthur Verocai - Dedicada A Ela
+Curtis Mayfield - The Other Side Of Town
+Rhein - Sacandole Brillo Al Piso
+Roger Davy - Suspense Electronique
+Photek - Modus Operandi
+Jun Fukamachi - Sea Horse
+The Blue Nile - Tinseltown In The Rain
+Psychemagik - Amazing Grace
+Iz & Diz - Mouth (Brad Peeps Remix For Friends)
+A Tellurian Brothers - The Mars Probe
+Candler - Touch (Red Rack'em Remix)
+Block 16 feat. Jon Lucien - Morning Sun (Pepe Bradock Brad Deep Mix)
+Musclecars - Euphoria
+Nonna Fab - Eternal (A Deeper Dub)
+Merle - Likes To Dance (Rulie Remix)
+Masters At Work - Odyssey
+Mither - Cos I Need It (Shutterz Mix)
+Harold Heath - Can You Feel
+Salsoul Orchestra - It's Good For The Soul (Rev. P Edit)
+Luke Alessi - After Five
+Stevie Wonder - Race Babbling
+Ben Tankard - Eden (Una Edit)`,
+      },
+      {
+        date: "2026-07-08",
+        post: "https://www.instagram.com/p/DbfUaVLCAGw/", // handwritten, 3 hours: two lines with no title read (Alex Attias feat. Georgia Anne Muldrow, Chicken Lips) are left out
+        lines: `Al Green - Simply Beautiful
+Abdullah Ibrahim - Haji
+O'Donel Levy - I Am, I Am
+Juman - In The Fall Of The Year
+The 4th Way - The Sun & Moon Have Come Together
+Charles Earland - Journey Of The Soul
+Tavares - Bad Times (Ashley Beadle Heavy Disco Edit)
+Angela Bofill - Under The Moon And Over The Sky
+Andre Solomko - Summer 79
+Timmy Thomas - Why Can't We Live Together
+Scott Grooves - E2-E4
+Manchen feat. Jali Yankuba Conteh - Approaching The 3
+Markway Swapper - Hush Hush Edit
+Misa Negra - Spiritual Vibes (Afroboogie House Mix)
+DJ Nature - Anna (LP Version)
+Sounds Of Blackness - The Pressure
+Frankie Knuckles - Lullaby (Luke Una Summer Edit)
+Atjazz & Fred Everything - Conquest
+Ron Trent - Electric Jungle
+Emanuele Cisi - Pharoah's Message
+Joaquin's Sacred Arts - Drummers Dub
+Enzo Leep - Seoul (Giralda)
+Street Corner Symphony - Memories Of Aphrodite`,
+      },
+      {
         date: "2026-05-13", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/e/3/8/6/cc59-809f-4ac5-999e-08fa100da170", // the cover of Worldwide FM's upload of it
         post: "https://www.instagram.com/p/DYrKJ7WCD8g/", // his sheet says 1st May: recorded before his honeymoon
         lines: `Terry Riley - Descending Moonshine Dervishes
