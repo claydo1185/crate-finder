@@ -21,7 +21,9 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
 1. **Map.** Every record shop on OpenStreetMap, anywhere in the world (about 7,400), as you move around.
    They come with the app, so they're there straight away. Zoomed out, shops close together show as one
    record with how many; tap it to go in. Your shops, and ones whose stock the app can read, have a
-   lime label and their name.
+   lime label and their name. **Find a shop by name** with the magnifier, top right: the shops come up as
+   you type, nearest first (each word starts a word of the name; add a town from its address to narrow
+   it down). Tap one to go there and open its card.
 2. **Tap a shop.** The app finds its stock online: its Discogs shop, or its own webshop if that runs on
    Common Ground (see *Shops' own webshops* below). It looks for a link on the shop's website and checks
    likely names. If it isn't sure, it asks you ("Is this them?"). You can also paste a Discogs seller
@@ -388,6 +390,7 @@ css/welcome.css       its styles
 js/shops.js           shop list, My shops, OpenStreetMap search, linking shops to Discogs or a webshop
 js/shopcount.js       My shops' counts: a shop's records on your playlists, wantlist and DJs, a little at a time (pure, tested)
 js/mapgrid.js         shops close together on the map, as one marker (pure, tested)
+js/shopsearch.js      finding a shop on the map by its name (pure, tested)
 data/world-shops.json every record shop on OpenStreetMap (© OpenStreetMap contributors, ODbL)
 data/known-shops.json shops already linked (so they show without an OpenStreetMap search), and online shops
 tools/                find_discogs_links.py (link a city's shops), world_shops.py (the map's shops), make_icons.py

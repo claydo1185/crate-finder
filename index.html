@@ -29,6 +29,17 @@
       <div class="map-top">
         <div class="brand"><span class="logo" aria-hidden="true"></span>Crate Finder</div>
         <div id="map-status" class="pill" hidden></div>
+        <button id="find-shop" class="find-go" type="button" aria-label="Find a record shop by name" aria-controls="shop-find">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>
+        </button>
+      </div>
+      <div id="shop-find" class="shop-find" role="search" hidden>
+        <div class="find-bar">
+          <input id="shop-find-q" type="search" placeholder="Record shop name" aria-label="Record shop name"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+          <button type="button" class="find-close" data-act="find-close" aria-label="Close">×</button>
+        </div>
+        <ul id="shop-find-list" class="find-list" hidden></ul>
       </div>
       <div id="here-banner" class="here" hidden></div>
       <a class="fab scan-go" href="#/scan"><span>Scan</span></a>

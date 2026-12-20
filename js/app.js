@@ -3,6 +3,7 @@ import * as sp from "./spotify.js";
 import * as dg from "./discogs.js";
 import * as shops from "./shops.js";
 import { groupPoints } from "./mapgrid.js";
+import { shopText, findShops } from "./shopsearch.js";
 import * as pv from "./preview.js";
 import * as djs from "./djs.js";
 import * as yt from "./ytsearch.js";
@@ -1096,7 +1097,10 @@ function initMap(findMe = true) {
     moved = performance.now();
     drawShops();
   });
-  map.on("click", () => closeSheet());
+  map.on("click", () => {
+    closeSheet();
+    closeFind();
+  });
   $("#map").classList.toggle("near", map.getZoom() >= 16);
   shops.load().then(() => {
     drawShops();
@@ -1271,6 +1275,79 @@ function checkHere() {
     <a class="primary" href="#/results/${encodeURIComponent(best.shop.key)}">Check my playlists</a>`);
   el.hidden = false;
 }
+
+// Find a shop on the map by its name: the magnifier, top right. Every shop is on the phone already
+// (see shops.loadWorld), so it's searched as you type, nearest first.
+
+let findIndex = { stamp: -1, items: [] };
+function findItems() {
+  if (findIndex.stamp !== shops.stamp()) {
+    findIndex = { stamp: shops.stamp(), items: shops.everywhere().map((shop) => ({ shop, text: shopText(shop) })) };
+  }
+  return findIndex.items;
+}
+
+function openFind() {
+  $("#shop-find").hidden = false;
+  const input = $("#shop-find-q");
+  input.focus();
+  input.select();
+  findNow();
+}
+
+function closeFind() {
+  if (!$("#shop-find")) return; // a page older than this file, for a moment after an update
+  $("#shop-find").hidden = true;
+  $("#shop-find-q").blur();
+}
+
+async function findNow() {
+  const input = $("#shop-find-q");
+  const list = $("#shop-find-list");
+  const q = input.value;
+  const show = (h) => {
+    render(list, h);
+    list.hidden = !h;
+  };
+  if (!searchTerms(q).length) {
+    show("");
+    return;
+  }
+  if (!shops.hasWorld()) {
+    show(html`<li class="find-note muted small"><span class="spinner"></span> Getting the world's record shops…</li>`);
+    await shops.loadWorld();
+    if (input.value !== q) return; // you've typed more since
+  }
+  const you = here && Date.now() - here.at < 3600e3 ? here : null;
+  const c = map?.getCenter();
+  const from = you || (c && { lat: c.lat, lon: c.lng }); // nearest to you, else to where the map is
+  const { found, total } = findShops(q, findItems(), (s) => (from ? shops.distanceM(from, s) : 0));
+  const row = (s) => html`<li><button type="button" class="find-row" data-find="${s.key}">
+    <b>${s.name}</b>
+    <span class="muted small">${[s.address, you && `${shops.formatDistance(shops.distanceM(you, s))} away`].filter(Boolean).join(" · ")}</span>
+    ${shops.isMine(s) ? html`<span class="find-tag">My shop</span>` : ""}
+  </button></li>`;
+  show(found.length
+    ? html`${found.map(row)}${total > found.length
+      ? html`<li class="find-note muted small">And ${plural(total - found.length, "more shop")}: type more of the name.</li>` : ""}`
+    : html`<li class="find-note muted small">No record shop on the map has “${q.trim()}” in its name.</li>`);
+}
+
+// (?. : missing for a moment after an update, if the page is older than this file)
+$("#find-shop")?.addEventListener("click", openFind);
+$("#shop-find-q")?.addEventListener("input", findNow);
+$("#shop-find-q")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  $("#shop-find-list [data-find]")?.click(); // the best one
+});
+$("#shop-find")?.addEventListener("click", (e) => {
+  const row = e.target.closest("[data-find]");
+  if (row) {
+    closeFind();
+    showShop(row.dataset.find);
+  } else if (e.target.closest("[data-act=find-close]")) closeFind();
+});
 
 // ---------------------------------------------------------------------------
 // Shop sheet (tap a shop on the map)
@@ -2666,6 +2743,7 @@ $("#modal").addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("#modal").hidden) $("#modal").hidden = true;
+  else if ($("#shop-find")?.hidden === false) closeFind();
   else closeSheet();
 });
 

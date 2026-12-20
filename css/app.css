@@ -335,7 +335,7 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
   left: 10px;
   right: 10px;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   pointer-events: none;
 }
@@ -353,6 +353,69 @@ textarea:focus { outline: 3px solid var(--signal); outline-offset: 0; }
 .brand { font-family: var(--display); font-weight: 700; font-size: 1.3rem; line-height: 1; text-transform: uppercase; letter-spacing: 0.03em; }
 .brand .logo { margin-top: -3px; }
 .pill { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; padding: 9px 10px 8px; color: #c9c5bb; }
+.map-top .brand { flex: none; white-space: nowrap; }
+.map-top .pill { min-width: 0; line-height: 1.25; } /* a long one goes onto two lines, leaving room for the magnifier */
+
+/* Find a shop by name: the magnifier top right, and the box it opens over the top of the map. */
+.find-go {
+  pointer-events: auto;
+  flex: none;
+  margin-left: auto;
+  width: 38px;
+  height: 38px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: #0b0b0b;
+  color: #f3f1ea;
+  box-shadow: var(--shadow);
+}
+.find-go svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: square; }
+.shop-find {
+  position: absolute;
+  z-index: 1010; /* over a shop's card, under pop-ups */
+  top: calc(10px + var(--safe-t));
+  left: 10px;
+  right: 10px;
+  max-width: 440px;
+  background: var(--card);
+  border: 2px solid var(--ink);
+  box-shadow: var(--punch);
+}
+.find-bar { display: flex; }
+.find-bar input[type="search"] { border: 0; min-height: 48px; padding-left: 14px; }
+.find-bar input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; } /* one × only: Close */
+.find-bar input[type="search"]:focus-visible { outline: 0; box-shadow: inset 0 -3px 0 var(--signal); }
+.find-close { flex: none; width: 48px; min-height: 48px; padding: 0; border: 0; border-left: 1.5px solid var(--line); font-size: 1.6rem; line-height: 1; }
+.find-list { list-style: none; margin: 0; padding: 0; max-height: min(60vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
+.find-list li { border-top: 1.5px solid var(--line); }
+.find-row {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  justify-items: start;
+  gap: 3px 10px;
+  text-align: left;
+}
+.find-row:active { background: var(--chip); }
+.find-row b, .find-row .muted { grid-column: 1; }
+.find-row b { font-family: var(--display); font-size: 1.15rem; line-height: 1; text-transform: uppercase; letter-spacing: 0.02em; }
+.find-row .muted:empty { display: none; }
+.find-tag {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font: 0.68rem/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 5px 6px 4px;
+}
+.find-note { padding: 12px 14px; }
 .fab {
   position: absolute;
   z-index: 900;
