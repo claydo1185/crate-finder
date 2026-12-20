@@ -105,6 +105,12 @@ test("countStock counts the shop's All: playlists, wantlist and DJs, each record
   assert.deepEqual(await countStock(stock, { index }), countAtOnce(stock, { index, format: "all" }));
 });
 
+test("countStock without your playlists (still coming from Spotify) counts your wantlist and DJs", async () => {
+  const stock = [L(1, "Radiohead", "Amnesiac"), L(5, "Mr. Fingers", "Can You Feel It"), L(900, "Pharoah Sanders", "Karma")];
+  assert.deepEqual(await countStock(stock, { index: null, djIndex, wantIndex, format: "all" }), { records: 2, artists: 0, djs: 1, seen: [] });
+  assert.deepEqual(await countStock(stock, { index: null }), { records: 0, artists: 0, djs: 0, seen: [] });
+});
+
 test("countStock a little at a time gives the same count as all at once", async () => {
   const names = ["Radiohead", "Aphex Twin", "Massive Attack", "Mr. Fingers", "Pharoah Sanders", "Burial"];
   const titles = ["Amnesiac", "Windowlicker", "Mezzanine", "Can You Feel It", "Karma", "Untrue", "Kid A"];

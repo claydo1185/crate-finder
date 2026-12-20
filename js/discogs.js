@@ -290,25 +290,64 @@ const loading = new Map(); // seller -> the load in progress
  * needWants: stock saved before listings had wantlist counts isn't good enough (Bargain Hunter).
  * background(): true while nobody's looking at this load (a hunt on another screen): its requests then
  * wait for everyone else's.
- * Two screens asking for the same shop at once share one download: the second waits for the first,
- * which no longer counts as background.
+ * Two screens asking for the same shop at once share one download: the second gets what's been read so
+ * far straight away, then the rest as it comes (opening a big shop again while it's still being read
+ * carries on from there). It waits for everyone else's requests only while every screen sharing it
+ * is in the background. forceFull waits for the download in progress, then reads it all again.
  */
 export async function loadInventory(seller, opts = {}) {
   const key = seller.toLowerCase();
+  const other = loading.get(key);
+  if (other && !opts.forceFull && (!opts.needWants || other.needWants)) return joinLoad(other, seller, opts);
   while (loading.has(key)) {
-    const other = loading.get(key);
-    other.wanted = true;
-    await other.job.catch(() => {});
+    await loading.get(key).job.catch(() => {});
     if (opts.signal?.aborted) throw abortError();
   }
-  const entry = { job: null, wanted: false };
-  const background = opts.background || (() => false);
-  entry.job = loadInventoryNow(seller, { ...opts, low: () => !entry.wanted && background() });
+  const entry = { job: null, subs: new Set(), batches: [], progress: null, needWants: !!opts.needWants };
+  const sub = subscriber(opts);
+  entry.subs.add(sub);
+  entry.job = loadInventoryNow(seller, {
+    ...opts,
+    onBatch: (batch) => {
+      entry.batches.push(batch);
+      for (const s of entry.subs) s.onBatch(batch);
+    },
+    onProgress: (p) => {
+      entry.progress = p;
+      for (const s of entry.subs) s.onProgress(p);
+    },
+    low: () => [...entry.subs].every((s) => s.background()),
+  });
   loading.set(key, entry);
   try {
     return await entry.job;
   } finally {
+    entry.subs.delete(sub);
     if (loading.get(key) === entry) loading.delete(key);
+  }
+}
+
+const subscriber = ({ onBatch = () => {}, onProgress = () => {}, background = () => false }) => ({ onBatch, onProgress, background });
+
+const whenAborted = (signal) => new Promise((_, fail) => {
+  if (signal.aborted) fail(abortError());
+  else signal.addEventListener("abort", () => fail(abortError()), { once: true });
+});
+
+/** Share a download in progress (see loadInventory). */
+async function joinLoad(entry, seller, opts) {
+  const sub = subscriber(opts);
+  for (const batch of entry.batches) sub.onBatch(batch);
+  if (entry.progress) sub.onProgress(entry.progress);
+  entry.subs.add(sub);
+  try {
+    return await (opts.signal ? Promise.race([entry.job, whenAborted(opts.signal)]) : entry.job);
+  } catch (err) {
+    // Stopped by the screen that started it, not this one: start again, from what's saved.
+    if (err.name === "AbortError" && !opts.signal?.aborted) return loadInventory(seller, opts);
+    throw err;
+  } finally {
+    entry.subs.delete(sub);
   }
 }
 
@@ -324,11 +363,15 @@ async function loadInventoryNow(seller, opts = {}) {
   let cached = forceFull ? null : old;
   // Stock saved by an older version: fine for a few hours, then read again in full to get the new fields.
   if (cached && (cached.v || 1) < LISTING_VERSION && (needWants || Date.now() - cached.at >= FRESH_MS)) cached = null;
+  let unsaved = false; // the phone wouldn't keep it (storage full): read again next time
   const save = async (value) => {
     try {
       await idb.set(key, value);
       noteSaved(seller, value.at);
+      unsaved = false;
+      stockSaved(seller);
     } catch (err) {
+      unsaved = true;
       console.warn("Couldn't cache stock", err); // storage full: still works, just not cached
     }
   };
@@ -356,7 +399,7 @@ async function loadInventoryNow(seller, opts = {}) {
     }
     const out = { ...cached, at: Date.now(), total, listings: [...fresh, ...cached.listings].slice(0, MAX_PAGES * PER_PAGE) };
     await save(out);
-    onProgress({ loaded: out.listings.length, total, done: true, cachedAt: out.at });
+    onProgress({ loaded: out.listings.length, total, done: true, cachedAt: out.at, unsaved });
     return out;
   }
 
@@ -386,7 +429,7 @@ async function loadInventoryNow(seller, opts = {}) {
   const listings = byPage.flat().filter((l) => l && !seen.has(l.id) && seen.add(l.id));
   const out = { v: LISTING_VERSION, at: Date.now(), fullAt: failed.length ? 0 : Date.now(), total, listings };
   await save(out);
-  onProgress({ loaded: listings.length, total, done: true, cachedAt: out.at, partial: failed.length > 0 });
+  onProgress({ loaded: listings.length, total, done: true, cachedAt: out.at, partial: failed.length > 0, unsaved });
   if (failed.length && failed.length === rest.length && rest.length) throw failed[0].reason;
   return out;
 }
@@ -514,11 +557,15 @@ async function loadWebshopNow(id, {
     const page = cg.parseCatalogue(html, id);
     return { ...page, listings: mark(withRelease(page.listings)) };
   };
+  let unsaved = false;
   const save = async (value) => {
     try {
       await idb.set(key, value);
       noteSaved(id, value.at);
+      unsaved = false;
+      stockSaved(id);
     } catch (err) {
+      unsaved = true;
       console.warn("Couldn't cache stock", err);
     }
   };
@@ -577,7 +624,7 @@ async function loadWebshopNow(id, {
     if (info?.data && !partial) await idb.set(`user:${id}`, { ...info, data: { ...info.data, num_for_sale: listings.length, approx: false } }).catch(() => {});
   }
   if (needWants) out = await lookUpReleases(id, out, known, { signal, onBatch, priority: pri(false), save });
-  onProgress({ loaded: out.listings.length, total: out.total, done: true, cachedAt: out.at, partial });
+  onProgress({ loaded: out.listings.length, total: out.total, done: true, cachedAt: out.at, partial, unsaved });
   return out;
 }
 
@@ -1001,6 +1048,23 @@ export function noteSaved(seller, at) {
   if (at) all[seller.toLowerCase()] = at;
   else delete all[seller.toLowerCase()];
   prefs.set("invAt", all);
+}
+
+const stockListeners = new Set();
+
+/** fn(seller): called each time a shop's stock has just been saved on this phone, by any screen. */
+export function onStockSaved(fn) {
+  stockListeners.add(fn);
+}
+
+function stockSaved(seller) {
+  for (const fn of stockListeners) {
+    try {
+      fn(seller);
+    } catch (err) {
+      console.warn(err);
+    }
+  }
 }
 
 export function forgetSavedTimes() {

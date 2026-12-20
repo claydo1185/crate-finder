@@ -56,7 +56,7 @@ const SLICE = 200; // listings matched between looks at the clock
 /**
  * A shop's records that are yours, counted like the shop's "All": your playlists, wantlist and DJs,
  * a record on more than one counted once, in the format you picked. stock: its listings. index: your
- * playlists (buildIndex); djIndex (buildIndex) and wantIndex (buildWantIndex) can be null. breathe:
+ * playlists (buildIndex), djIndex (buildIndex) and wantIndex (buildWantIndex): any can be null. breathe:
  * awaited between slices of the work (see breather), so a big shop doesn't hold up the screen.
  * Returns {records, artists: copies by artists you play, djs: records your DJs played, seen: when the
  * app first saw each record's newest copy, for those it saw after its first read of the shop}.
@@ -70,7 +70,7 @@ export async function countStock(stock, { index, djIndex = null, wantIndex = nul
     }
   };
   const found = { records: [], artists: new Map(), seen: new Set() };
-  await inSlices((part) => matchInventory(part, index, found));
+  if (index) await inSlices((part) => matchInventory(part, index, found));
   const { records, artists } = summarize(found);
   const mine = records.filter((m) => fits(m.listing));
   const djFound = { records: [], artists: new Map(), seen: new Set() };

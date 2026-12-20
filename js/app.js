@@ -1483,6 +1483,7 @@ $("#sheet").addEventListener("submit", async (e) => {
 
 let run = null;
 let openWith = null; // {key, filter}: open that shop's page on that chip (My shops' links to what's new)
+const stockReads = new Map(); // shop key -> its page, while its stock is being read (in the background too)
 
 function stopResults() {
   run?.ctrl.abort();
@@ -1542,6 +1543,7 @@ async function openResults(key, { full = false } = {}) {
   for (const u of users) dg.user(u, { signal }).then((info) => { r.sellers.set(u, info); scheduleRender(r); }).catch(() => {});
 
   const addBatch = (batch) => {
+    if (run !== r) return; // you've opened another shop: this read only finishes, and is saved
     for (const l of batch) r.listings.set(`${l.seller}:${l.id}`, l);
     if (r.idx) matchInventory(batch, r.idx.index, r.acc);
     else r.pending.push(...batch);
@@ -1549,13 +1551,25 @@ async function openResults(key, { full = false } = {}) {
     if (r.djIdx) matchInventory(batch, r.djIdx.index, r.djAcc);
     scheduleRender(r);
   };
-  // Start downloading stock straight away; read playlists at the same time.
+  // Start downloading stock straight away; read playlists at the same time. Opening another shop doesn't
+  // stop it: it finishes behind that shop's (a big shop takes minutes) and is saved, so it isn't read
+  // from the start again next time, and My shops counts it.
   const stock = Promise.all(users.map((u) => dg.loadInventory(u, {
-    signal,
     forceFull: full,
+    background: () => run !== r,
     onBatch: addBatch,
-    onProgress: (p) => { r.progress.set(u, p); scheduleRender(r); },
+    onProgress: (p) => {
+      r.progress.set(u, p);
+      scheduleRender(r);
+      if (route.name === "shops") drawMyShops();
+    },
   })));
+  stockReads.set(shop.key, r);
+  const readDone = () => {
+    if (stockReads.get(shop.key) === r) stockReads.delete(shop.key);
+    if (route.name === "shops") drawMyShops();
+  };
+  stock.then(readDone, readDone);
   if (wantsOn()) loadWants(r);
   getDjIndex().then((idx) => {
     if (run !== r || !idx) return;
@@ -1585,6 +1599,7 @@ async function openResults(key, { full = false } = {}) {
       ? "Discogs won't show this shop's stock to apps (it may be on holiday or private)."
       : err.message || "Something went wrong.";
   }
+  if (run !== r) return; // its stock finished after you opened another shop: saved, nothing to show
   r.done = true;
   noteLooked(r);
   scheduleRender(r);
@@ -2031,8 +2046,9 @@ function scheduleRender(r, now = false) {
   }, wait);
 }
 
+/** partial: Discogs didn't send some pages. unsaved: the phone wouldn't keep the stock, so it's read again next time. */
 function stockTotals(r) {
-  let loaded = 0, total = 0, visible = 0, done = true, cachedAt = Infinity;
+  let loaded = 0, total = 0, visible = 0, done = true, cachedAt = Infinity, partial = false, unsaved = false;
   for (const u of r.users) {
     const p = r.progress.get(u);
     if (!p) { done = false; continue; }
@@ -2040,9 +2056,11 @@ function stockTotals(r) {
     total += p.total || 0;
     visible += dg.visibleTotal(u, p.total);
     done = done && p.done;
+    partial ||= !!p.partial;
+    unsaved ||= !!p.unsaved;
     if (p.cachedAt) cachedAt = Math.min(cachedAt, p.cachedAt);
   }
-  return { loaded, total, visible, done, cachedAt: Number.isFinite(cachedAt) ? cachedAt : null };
+  return { loaded, total, visible, done, partial, unsaved, cachedAt: Number.isFinite(cachedAt) ? cachedAt : null };
 }
 
 function inFilter(playlists, filter) {
@@ -2200,9 +2218,11 @@ function renderResults(r, force = false) {
       : "Opening the shop's stock…";
   } else {
     const pc = r.priceCheck;
-    status = pc && pc.done < pc.total
-      ? html`Checked ${num(t.loaded)} records · checking prices ${pc.done} of ${pc.total}…`
-      : html`Checked ${num(t.loaded)} records${t.cachedAt && Date.now() - t.cachedAt > 60e3 ? html` · updated ${ago(t.cachedAt)}` : ""}`;
+    status = t.partial ? html`Checked ${num(t.loaded)} of ${num(t.visible)} records: Discogs didn't send the rest. ↻ reads them again.`
+      : pc && pc.done < pc.total
+        ? html`Checked ${num(t.loaded)} records · checking prices ${pc.done} of ${pc.total}…`
+        : html`Checked ${num(t.loaded)} records${t.cachedAt && Date.now() - t.cachedAt > 60e3 ? html` · updated ${ago(t.cachedAt)}` : ""}`;
+    if (t.unsaved) status = html`${status} Your phone wouldn't keep them (it may be short of space), so they're read again next time.`;
   }
 
   const sellerInfo = r.users.map((u) => {
@@ -2320,7 +2340,7 @@ function renderResults(r, force = false) {
     </header>`;
   const statusBar = html`
     <div class="progress ${t.done ? "done" : ""}"><span style="width:${t.done ? 100 : Math.max(pct, 3)}%"></span></div>
-    <p class="status muted small ${r.error ? "has-err" : ""}">${r.stage || status}</p>`;
+    <p class="status muted small ${r.error ? "has-err" : ""}">${status}${r.stage && !r.error ? html` · ${r.stage}` : ""}</p>`;
   const body = html`
     ${wants.length ? html`<section class="results res-wants">
       <h2>On your wantlist <span class="count">${sortedWants.length}</span></h2>
@@ -2403,7 +2423,7 @@ function renderResults(r, force = false) {
   wantsMenu.classList.toggle("on", !withWants); // highlighted when it hides something, like the other menus
   const wantsNote = $("[data-wants-note]", el);
   const noteText = !withWants ? "" : r.wantError ? r.wantError : r.wantLoading ? "Reading your wantlist…"
-    : r.wantIdx ? plural(r.wantIdx.size, "record") : "";
+    : r.wantIdx ? `${num(r.wantIdx.size)} on your wantlist` : ""; // not how much of the shop was checked: that's above
   if (wantsNote.textContent !== noteText) wantsNote.textContent = noteText;
   wantsNote.classList.toggle("err", !!(withWants && r.wantError));
 
@@ -2657,6 +2677,7 @@ const NEAR_M = 30_000; // "shops near you": within 30 km
 const shopCounts = new Map(Object.entries(prefs.get("shopCounts", {}) || {}));
 let shopCheckSummary = ""; // what the last "Check all shops" found, until you leave My shops
 let shopsUpdating = false; // My shops is checking whether any counts changed
+let shopsAwaitPlaylists = false; // ...and is still waiting for your playlists to come back from Spotify
 let shopIdx = null; // your playlists, for counting
 let shopDjIdx = null; // what your DJs played, for counting
 let shopWantIdx = null; // your Discogs wantlist, for counting when it's included: {key: what's on it, at: when it was read, index}
@@ -2728,9 +2749,11 @@ async function countShopNow(shop, current) {
   const idx = shopIdx, djIdx = shopDjIdx; // what this count is with, even if they're read again meanwhile
   const wantIdx = wantsOn() ? shopWantIdx : null;
   const sigOf = (ats) => fingerprint(`${idx?.key || ""}|${djIdx?.key || ""}|${wantIdx?.key || ""}|${format}|${ats.join(",")}`);
-  if (!idx) return false; // can't count without your playlists: keep showing the last counts
   const known = users.map((u) => dg.savedAt(u));
   if (known.every(Boolean) && old?.sig === sigOf(known) && old.records != null) return false; // nothing changed
+  // Your playlists not in yet (a slow one, or Spotify not answering): a shop keeps its last count, unless
+  // its stock is new since then. That's counted from your wantlist and DJs now, and again with the playlists.
+  if (!idx && ((!djIdx && !wantIdx) || (old?.records != null && String(old.stock ?? old.at) === known.join(",")))) return false;
   const invs = await Promise.all(users.map((u) => idb.get(`inv:${u}`).catch(() => null)));
   invs.forEach((inv, i) => dg.noteSaved(users[i], inv?.listings ? inv.at : 0)); // stock saved before this was noted
   const have = invs.filter((inv) => inv?.listings);
@@ -2740,16 +2763,18 @@ async function countShopNow(shop, current) {
     saveShopCounts();
     return true;
   }
-  const sig = sigOf(invs.map((inv) => (inv?.listings ? inv.at : 0)));
+  const ats = invs.map((inv) => (inv?.listings ? inv.at : 0));
+  const sig = sigOf(ats);
   if (old?.sig === sig && old.records != null) return false;
   // The same records as the shop's "All": your playlists, wantlist and DJs, a record on more than one
   // counted once. seen: when the app first saw each record's newest copy, for those it saw after its
   // first read of the shop: compared with when you last looked (newRecords), it says what's new.
   const n = await countStock(have.flatMap((inv) => inv.listings), {
-    index: idx.index, djIndex: djIdx?.index, wantIndex: wantIdx?.index, format, breathe: breather(8, nextTask),
+    index: idx?.index, djIndex: djIdx?.index, wantIndex: wantIdx?.index, format, breathe: breather(8, nextTask),
   });
   if (!current()) return false;
-  shopCounts.set(shop.key, { sig, at: Math.min(...have.map((inv) => inv.at)), ...n });
+  // stock: which reads of its stock this counted. noPlaylists: counted before your playlists were in.
+  shopCounts.set(shop.key, { sig, at: Math.min(...have.map((inv) => inv.at)), stock: ats.join(","), noPlaylists: !idx, ...n });
   saveShopCounts();
   return true;
 }
@@ -2804,26 +2829,53 @@ async function renderShops() {
   if (search.q) runSearch(); // what you were looking for before you opened a shop
   const djJob = getDjIndex().catch(() => null); // at the same time as your playlists
   const wantJob = getShopWants();
-  try {
-    shopIdx = await getIndex();
+  let playlistsIn = false;
+  const playlistJob = getIndex().then((idx) => {
+    shopIdx = idx;
     shopIdxError = "";
-  } catch (err) {
+  }, (err) => {
     shopIdx = null;
     shopIdxError = err.needsLogin ? "Connect Spotify in Settings to count your records." : "Couldn't read your playlists just now.";
-  }
+  }).finally(() => { playlistsIn = true; });
   shopDjIdx = await djJob;
   shopWantIdx = await wantJob;
-  // Then whatever changed since (new stock, playlists or format), nearest first.
-  const list = linkedShops().sort((a, b) => shops.onMap(b) - shops.onMap(a)
-    || (here && shops.onMap(a) ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
-  for (const s of list) {
-    if (route.name !== "shops") break; // counted next time
-    if (await countShop(s)) drawMyShops();
-    await new Promise((ok) => setTimeout(ok)); // keep the screen responsive
+  // Then whatever changed since (new stock, playlists or format), nearest first. Your playlists are
+  // usually in by now (they're saved on the phone). One that's slow to come back from Spotify doesn't
+  // hold up the rest: shops with new stock are counted from your wantlist and DJs meanwhile, then again.
+  await Promise.race([playlistJob, new Promise((ok) => setTimeout(ok, 3000))]);
+  const countAll = async () => {
+    const list = linkedShops().sort((a, b) => shops.onMap(b) - shops.onMap(a)
+      || (here && shops.onMap(a) ? shops.distanceM(here, a) - shops.distanceM(here, b) : 0));
+    for (const s of list) {
+      if (route.name !== "shops") return; // counted next time
+      if (await countShop(s)) drawMyShops();
+      await new Promise((ok) => setTimeout(ok)); // keep the screen responsive
+    }
+  };
+  await countAll();
+  if (!playlistsIn) {
+    shopsAwaitPlaylists = true;
+    drawMyShops();
+    await playlistJob;
+    shopsAwaitPlaylists = false;
+    await countAll();
   }
   shopsUpdating = false;
   drawMyShops();
 }
+
+/**
+ * A shop's stock saved while My shops is open (its page carried on reading it after you came back,
+ * or a bargain hunt read it): count it again now, not next time My shops opens.
+ */
+dg.onStockSaved((seller) => {
+  if (route.name !== "shops") return;
+  const u = seller.toLowerCase();
+  for (const s of linkedShops()) {
+    if (shopCheck?.list.some((x) => x.key === s.key)) continue; // Check all shops counts it itself
+    if (shops.linksFor(s).some((x) => x.toLowerCase() === u)) countShop(s).catch(() => false).then(() => drawMyShops());
+  }
+});
 
 /**
  * Draw My shops from what's known. The list waits while your finger is on the screen.
@@ -2869,7 +2921,8 @@ function drawMyShops(force = false) {
   const status = $("#shops-status", el);
   status.textContent = c
     ? `Checking ${c.list[c.i]?.name || ""}… ${c.pct}% · shop ${c.i + 1} of ${c.list.length}. Keep this screen open.`
-    : !ready() ? "" : shopIdxError || (shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : shopCheckSummary);
+    : !ready() ? "" : shopIdxError || (shopsAwaitPlaylists ? "Still reading your playlists from Spotify. Until then, shops with new stock are counted from your wantlist and DJs."
+      : shopsUpdating ? (shopCounts.size ? "Checking for changes…" : "Counting your records…") : shopCheckSummary);
   status.hidden = !status.textContent;
 
   // Shops with records from your playlists that are new since you last looked, most first.
@@ -2883,9 +2936,14 @@ function drawMyShops(force = false) {
     const n = shopCounts.get(s.key);
     const k = newRecords(s.key);
     const checking = c && c.list[c.i]?.key === s.key;
+    // Its page is still reading its stock (you came back here meanwhile): counted again when that's done.
+    const reading = !checking && stockReads.has(s.key) ? stockTotals(stockReads.get(s.key)) : null;
+    const pct = reading?.visible ? Math.round((reading.loaded / reading.visible) * 100) : 0;
     const failed = c?.failed.get(s.key) || shopCheckFailed.get(s.key);
     const line = [
       shops.onMap(s) ? here && shops.formatDistance(dist(s)) : `Online${s.address ? ` · ${s.address}` : ""}`,
+      reading ? "reading its stock" : "",
+      n?.noPlaylists && n.records != null ? "your playlists not counted yet" : "",
       s.wants && shops.pickedByOwner() ? `${num(s.wants)} of your wants` : "",
       n?.artists ? `${num(n.artists)} by your artists` : "",
       n?.djs ? `${num(n.djs)} played by your DJs` : "",
@@ -2896,6 +2954,7 @@ function drawMyShops(force = false) {
         <span class="info">${s.key === best ? html`<span class="tag">Best bet</span>` : ""}<b>${s.name}</b>
           <span class="muted small">${line}</span></span>
         ${checking ? html`<span class="score muted"><span class="spinner"></span></span>`
+          : reading ? html`<span class="score muted"><span class="spinner"></span>${pct > 0 && pct < 100 ? html`<small>${pct}%</small>` : ""}</span>`
           : n?.records != null ? html`<span class="score"><b>${num(n.records)}</b><small>${n.records === 1 ? "record" : "records"}</small>
             ${k ? html`<span class="fresh">${num(k)} new</span>` : ""}</span>`
           : html`<span class="go">Check ›</span>`}
