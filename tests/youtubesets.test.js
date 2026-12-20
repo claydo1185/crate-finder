@@ -105,14 +105,14 @@ test("a DJ's YouTube sets: read once a day, each set once, only theirs", () => w
   await forget(DJ);
   const data = await load(DJ);
   assert.equal(data.youtube, "read");
-  assert.deepEqual(data.shows.map((s) => [s.id, s.tracks.length]).sort(), [["youtube:aaaaaaaaaaa", 3], ["youtube:bbbbbbbbbbb", 3]]);
+  assert.deepEqual(data.shows.filter((s) => !s.running).map((s) => [s.id, s.tracks.length]).sort(), [["youtube:aaaaaaaaaaa", 3], ["youtube:bbbbbbbbbbb", 3]]); // and the records she posts (postedlists.js)
   assert.deepEqual(asked.sort(), ["commentThreads", "commentThreads", "commentThreads", "search", "videos"]); // not for the one whose description has it
   const [show] = showsOf([{ dj: DJ, data }]).filter((s) => s.video === "bbbbbbbbbbb");
   assert.deepEqual([show.source, show.link.href, show.tracks[0].at], ["youtube", "https://www.youtube.com/watch?v=bbbbbbbbbbb", 260]);
   await load(DJ);
   assert.equal(asked.length, 5); // saved
   items.delete("cf:youtubeKey");
-  assert.equal((await load(DJ)).shows.length, 0); // no key, nothing of YouTube's kept
+  assert.equal((await load(DJ)).shows.filter((s) => s.youtube).length, 0); // no key, nothing of YouTube's kept
   await forget(DJ);
 }));
 

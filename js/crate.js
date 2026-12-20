@@ -25,7 +25,8 @@ export function showLink(dj, show) {
 
 /**
  * Your DJs' shows that have tracklists, newest first: [{key, dj, djName, name, date, art, genres, link, source,
- * video, fans, tracks}]. video: the set's own on YouTube (its id), when that's where it is. fans: the Spotify
+ * video, fans, tracks, running?}]. running: records the DJ posts one by one, not a show (see postedlists.js).
+ * video: the set's own on YouTube (its id), when that's where it is. fans: the Spotify
  * playlists its songs came from, when fans picked them out ([{name, owner, url, songs}]), else null. pairs:
  * [{dj, data}], data as djs.load gives it. Tracks nobody named ("ID - ID") are left out.
  */
@@ -40,6 +41,7 @@ export function showsOf(pairs) {
         art: show.art || "", genres: show.genres || [], link: showLink(dj, show),
         source: show.mixesdb ? "mixesdb" : show.youtube ? "youtube" : show.fans ? "fans" : show.posted ? "posted" : show.pasted ? "pasted" : dj.source,
         video: /^(?:mix:)?youtube:([\w-]{11})$/.exec(show.id)?.[1] || "", fans: show.fans || null, tracks,
+        ...(show.running ? { running: true } : {}),
       });
     }
   }
@@ -50,8 +52,9 @@ export function showsOf(pairs) {
 export const songKey = (t) => `${normalize(t.artist)}|${normalize(t.title)}`;
 
 /**
- * Every song in those shows, once: [{key, artist, title, album, isrc, plays: [{show, at}], djs}], in the order
- * the shows come in (newest first) and then as played. plays: each show it was in; djs: who played it.
+ * Every song in those shows, once: [{key, artist, title, album, isrc, plays: [{show, at, added?, post?}], djs}], in
+ * the order the shows come in (newest first) and then as played. plays: each show it was in (for a running list,
+ * when the DJ posted it, and the post); djs: who played it.
  */
 export function songsOf(shows) {
   const songs = new Map();
@@ -62,7 +65,7 @@ export function songsOf(shows) {
       if (!s) songs.set(k, s = { key: k, artist: t.artist, title: t.title, album: "", isrc: "", plays: [], djs: [] });
       s.isrc ||= t.isrc || "";
       s.album ||= t.album || "";
-      if (!s.plays.some((p) => p.show === show)) s.plays.push({ show, at: t.at ?? null });
+      if (!s.plays.some((p) => p.show === show)) s.plays.push({ show, at: t.at ?? null, ...(t.added ? { added: t.added, post: t.post } : {}) });
       if (!s.djs.includes(show.djName)) s.djs.push(show.djName);
     }
   }

@@ -84,7 +84,8 @@ test("a DJ's tracks match a shop's records like a playlist's songs", () => {
 });
 
 test("the DJs followed to start with", () => {
-  assert.deepEqual(DEFAULT_DJS.map(key), ["dj:nts:macca", "dj:nts:shanticeleste", "dj:mixcloud:lukeuna", "dj:trackid:breakfast"]);
+  assert.deepEqual(DEFAULT_DJS.map(key), ["dj:nts:macca", "dj:nts:shanticeleste", "dj:mixcloud:lukeuna", "dj:trackid:breakfast", "dj:pasted:bear-winder"]);
+  assert.deepEqual(DEFAULT_DJS[4], fromName("Bear Winder")); // the same as adding her by name
   assert.equal(pageOf(DEFAULT_DJS[3]), "https://doyoutrackid.com/");
 });
 
@@ -184,6 +185,9 @@ test("a pasted post's tracks: any dash or \"by\", without numbers, times, bullet
     { artist: "Mouth", title: "Ooh?" },
   ]);
   assert.deepEqual(parseTracklist("Windows line\r\nKerri Chandler - Rain\r\n"), [{ artist: "Kerri Chandler", title: "Rain" }]);
+  // An Instagram caption: the record, then who it's thanks to; a line that only names an account isn't a record
+  assert.deepEqual(parseTracklist("📀 Underground Solution - Release The Pressure [1999] @djdannyfoster 💪\n@groovechronicles - Don't Need Nobody\nThanks @someone"),
+    [{ artist: "Underground Solution", title: "Release The Pressure" }]);
   assert.deepEqual(parseTracklist(""), []);
   assert.deepEqual(parseTracklist(null), []);
 });

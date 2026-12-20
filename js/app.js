@@ -659,7 +659,8 @@ function djStatus(dj, data) {
   if (!data) return "Reading their shows…";
   const shows = data.shows || [];
   const theirs = shows.filter((s) => !s.pasted && !s.posted && !s.mixesdb && !s.youtube && !s.fans);
-  const posted = shows.filter((s) => s.posted);
+  const posted = shows.filter((s) => s.posted && !s.running);
+  const running = shows.filter((s) => s.running); // records they post one by one
   const read = theirs.filter((s) => s.tracks.length);
   const mixes = shows.filter((s) => s.mixesdb && s.tracks.length);
   const videos = shows.filter((s) => s.youtube);
@@ -677,6 +678,7 @@ function djStatus(dj, data) {
   if (posted.length) {
     parts.push(`Their ${posted[0].posted}: ${plural(count(posted), "track")} from ${plural(posted.length, "tracklist")}, latest ${shortDate(Math.max(...posted.map((s) => s.date)))}`);
   }
+  if (running.length) parts.push(`Their ${running[0].posted}: ${plural(count(running), "record")}, latest ${shortDate(running[0].date)}`);
   if (mixes.length) {
     parts.push(`MixesDB: ${plural(count(mixes), "track")} from ${plural(mixes.length, "set")}, latest ${shortDate(Math.max(...mixes.map((s) => s.date)))}`);
   } else if (data.mixesdb !== undefined && dj.source === "pasted") {
@@ -690,7 +692,7 @@ function djStatus(dj, data) {
     parts.push(`Fans' Spotify playlists: ${plural(count(picked), "song")} from ${plural(picked.length, "show")}, latest ${shortDate(Math.max(...picked.map((s) => s.date)))}`);
   } else if (data.fans?.error) parts.push("Couldn't check fans' Spotify playlists");
   if (pasted.length) parts.push(`${plural(count(pasted), "track")} pasted, from ${plural(pasted.length, "tracklist")}`);
-  else if (dj.source === "pasted" && !mixes.length && !videos.length) parts.push("Paste a tracklist to start");
+  else if (dj.source === "pasted" && !mixes.length && !videos.length && !posted.length && !running.length) parts.push("Paste a tracklist to start");
   return parts.join(" · ");
 }
 

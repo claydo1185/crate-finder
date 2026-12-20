@@ -2,21 +2,31 @@
 // Instagram, days after each Worldwide FM show), typed up from their posts and kept here, so they're
 // in the app for everyone who follows the DJ. Each show links back to the post it's from.
 //
+// Some DJs post one record at a time instead (Bear Winder names the record in each reel's caption). Theirs
+// is one running list rather than shows: an entry with `running` (its name) and `posts`, newest first,
+// each with the day it went up, its link and the records it names.
+//
 // Adding one: a new entry in POSTED, newest first, with the show's date as the station gives it (London
-// day), the post's link and its lines as the DJ wrote them, one "Artist - Title" a line (the usual way
+// day), the cover of the station's upload of it for its sleeve (art: for Worldwide FM, the 640x640 picture
+// of its Mixcloud upload "Luke Una // DD-MM-YY", from api.mixcloud.com/search/?q=luke%20una&type=cloudcast),
+// the post's link and its lines as the DJ wrote them, one "Artist - Title" a line (the usual way
 // round where they wrote the title first, and names spelt as on the record, so they're found). Lines struck out in the post, and ones naming no record ("an
 // edit of a Spanish library record"), are left out.
 
 import { normalize } from "./match.js";
 
-/** By DJ, by their name as followed: { name, shows: [{ date: "YYYY-MM-DD", post, name?, lines }] }. */
+/**
+ * By DJ, by their name as followed: { name, by, shows: [{ date: "YYYY-MM-DD", art?, post, name?, lines }] }, or for
+ * a running list { name, by, running, page, posts: [{ date, post, lines }] }.
+ */
 export const POSTED = [
   {
     name: "Luke Una",
     by: "Instagram",
     shows: [
       {
-        date: "2026-12-09", post: "https://www.instagram.com/p/Dg5C066iI-t/",
+        date: "2026-12-09", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/f/0/6/f/616b-0c50-412c-b3a7-19ba9c353bfe", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/Dg5C066iI-t/",
         lines: `Sun Tan Club - One Day In Summer
 The Circling Sun - Yard
 Lani Hall - Love Song
@@ -44,7 +54,8 @@ Donato Dozzy - Astro
 Radio Slave - Tankatan`,
       },
       {
-        date: "2026-11-11", post: "https://www.instagram.com/p/Df_uaygiOls/",
+        date: "2026-11-11", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/4/7/8/1/491e-e823-4205-8e6e-56b302a88a01", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/Df_uaygiOls/",
         lines: `Taxi Driver - Diary of a Taxi Driver
 Lonnie Liston Smith - Astral Travelling
 The Circling Sun - Flora and Fauna
@@ -78,7 +89,8 @@ The Kay Gees - Latican Funk (Lukeuna Re-Edit)
 N. Astaria - Telmo San`,
       },
       {
-        date: "2026-05-13", post: "https://www.instagram.com/p/DYrKJ7WCD8g/", // his sheet says 1st May: recorded before his honeymoon
+        date: "2026-05-13", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/e/3/8/6/cc59-809f-4ac5-999e-08fa100da170", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/DYrKJ7WCD8g/", // his sheet says 1st May: recorded before his honeymoon
         lines: `Terry Riley - Descending Moonshine Dervishes
 Carl Craig - Meditation Four
 Dave Grusin - Condor!
@@ -112,7 +124,8 @@ Warodjah - Zou's Journey (Fett Burger Mix)
 Johnny Fiasco - Kalimba`,
       },
       {
-        date: "2026-04-08", post: "https://www.instagram.com/p/DXQ9ZKYCDEv/",
+        date: "2026-04-08", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/1/7/0/7/89ff-ec48-42d6-ab88-8a76e1cf2e34", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/DXQ9ZKYCDEv/",
         lines: `Singh Kaur - Peace Lagoon
 Wampís of Guayabal & AboutFace - Los Bosquesinos (People of the Forests)
 Kelan Phil Cohran & Legacy - White Nile
@@ -134,7 +147,8 @@ Johnson Products - Jumping Johnson
 Danny Ward - Sunflowers In Dub (Deep Summer Mix)`,
       },
       {
-        date: "2026-03-11", post: "https://www.instagram.com/p/DV-5gFACCgn/",
+        date: "2026-03-11", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/c/d/3/0/23cf-2476-4448-bc3c-9a1ba2d1e02b", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/DV-5gFACCgn/",
         lines: `Joe Claussell - Cry For Help
 Warm Days - Sunrise (QB's Soweto Mix)
 Stomu Yamash'ta & Come To The Edge - One Way
@@ -162,7 +176,8 @@ Rhoda Scott - Molybdenum
 Lou Courtney - 911`,
       },
       {
-        date: "2026-02-11", post: "https://www.instagram.com/p/DU-jHRZiEyo/",
+        date: "2026-02-11", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/6/9/8/8/6393-e7ff-41ae-9f77-a1f0246e8654", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/DU-jHRZiEyo/",
         lines: `SAB - Menou
 Madhya - La Grande Porte Rouge et Or
 Morgan Sheppard Project - Seven Pillars of Wisdom
@@ -192,7 +207,8 @@ DJ Food - Peace (Harvey's 30 Something Mix)
 The Sound Experience - You Know What I Am`,
       },
       {
-        date: "2026-01-14", post: "https://www.instagram.com/p/DTm21LrCNLW/",
+        date: "2026-01-14", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/9/e/7/9/c42e-b22e-48f6-a035-8bf2e39758ad", // the cover of Worldwide FM's upload of it
+        post: "https://www.instagram.com/p/DTm21LrCNLW/",
         lines: `Hariprasad Chaurasia - Mukti
 CY Timmons - Nowhere
 Lily Rae Grant - Poison Ivy
@@ -214,6 +230,30 @@ Rick Moore - You Know What I Am`,
       },
     ],
   },
+  {
+    name: "Bear Winder",
+    by: "Instagram",
+    running: "Bear Winder Insta",
+    page: "https://www.instagram.com/bear_winder/",
+    posts: [
+      { date: "2026-12-19", post: "https://www.instagram.com/reel/DhI4gGKBAFX/", lines: "Chewy/Simms - Love Everlasting" },
+      { date: "2026-12-14", post: "https://www.instagram.com/reel/Dg7MEchuaTg/", lines: "The Klubb Kidz - Don't Wanna Hurt You" },
+      { date: "2026-11-27", post: "https://www.instagram.com/reel/DgPOTfNIZpO/", lines: "Underground Solution - Release The Pressure" },
+      { date: "2026-11-20", post: "https://www.instagram.com/reel/Df9SwJJKNVZ/", lines: "Highrise - Lost N Found EP" },
+      { date: "2026-11-11", post: "https://www.instagram.com/reel/Dfm6mPEKgk7/", lines: "Everything But The Girl - Driving (Masters At Work Dub)" },
+      { date: "2026-10-19", post: "https://www.instagram.com/reel/DerpThBKM6m/", lines: "Cerrone - Love In C Minor (MDZ Love Sequence)" },
+      { date: "2026-10-15", post: "https://www.instagram.com/reel/Dehgsufiuum/", lines: "K-Lone - Bad\nDub Masters - Pump Up The Volume" },
+      { date: "2026-10-06", post: "https://www.instagram.com/reel/DeKN5kLKz5F/", lines: "Debbie Pender - Movin On (Industry Standard Pirate Dub)" },
+      { date: "2026-09-18", post: "https://www.instagram.com/reel/DdbF-tmqkEQ/", lines: "Loose ft. Yolanda Reynolds - About You\nGroove Connection 2 - Club Lonely" },
+      { date: "2026-08-24", post: "https://www.instagram.com/reel/DccCl_1CN6_/", lines: "Danny J Lewis - Inside Out" }, // her premiere play of it, posted by him
+      { date: "2026-08-17", post: "https://www.instagram.com/reel/DcJmsFbKyYU/", lines: "Max Lessig - Thinkin'" },
+      { date: "2026-08-05", post: "https://www.instagram.com/reel/Dbp2SxYqo0f/", lines: "Moné - Movin' (Jazz-N-Groove Flavour)" },
+      { date: "2026-07-22", post: "https://www.instagram.com/reel/DbGkvYPKCCh/", lines: "Key To Life ft. Sabrina Johnston - Forever (2 High's Full On Vocal Mix)" },
+      { date: "2026-07-18", post: "https://www.instagram.com/reel/Da8PauHKKHs/", lines: "Y Tribe - Baby (You Bring Me Up) (Kensal Rise Speed Mix)" },
+      { date: "2026-06-04", post: "https://www.instagram.com/reel/DZLHqi5qBhW/", lines: "Voices - Can You See The Light? (Kings Of Tomorrow Remix)" },
+      { date: "2026-05-19", post: "https://www.instagram.com/reel/DYh1CMEKui1/", lines: "Groove Chronicles - Don't Need Nobody\nPJ Statham - One More Time" },
+    ],
+  },
 ];
 
 /** "Artist - Title" lines as tracks: split at the first spaced dash. */
@@ -224,16 +264,27 @@ function tracksOf(lines) {
   }).filter(Boolean);
 }
 
+const noon = (day) => Date.parse(`${day}T12:00:00Z`);
+
 /**
  * The tracklists a DJ posted, as shows: [{id, date, name, url, posted, tracks}], newest first, or [] for a
- * DJ with none here. The DJ is known by name, however they're followed (Mixcloud, NTS or by name). Pure.
+ * DJ with none here. The DJ is known by name, however they're followed (Mixcloud, NTS or by name). A running
+ * list is one show, dated by its latest post, with running: true, linking to their page; each of its tracks
+ * has the day it was posted (added) and the post. Pure.
  */
 export function postedShows(dj) {
   const who = normalize(dj?.name || "");
   const entry = who && POSTED.find((x) => normalize(x.name) === who);
   if (!entry) return [];
+  if (entry.running) {
+    if (!entry.posts.length) return [];
+    return [{
+      id: "posted:running", date: noon(entry.posts[0].date), name: entry.running, url: entry.page, posted: entry.by, running: true,
+      tracks: entry.posts.flatMap((p) => tracksOf(p.lines).map((t) => ({ ...t, added: noon(p.date), post: p.post }))),
+    }];
+  }
   return entry.shows.map((s) => ({
-    id: `posted:${s.date}`, date: Date.parse(`${s.date}T12:00:00Z`),
-    name: s.name || `${entry.name}'s tracklist`, url: s.post, posted: entry.by, tracks: tracksOf(s.lines),
+    id: `posted:${s.date}`, date: noon(s.date),
+    name: s.name || `${entry.name}'s tracklist`, url: s.post, posted: entry.by, tracks: tracksOf(s.lines), ...(s.art ? { art: s.art } : {}),
   }));
 }

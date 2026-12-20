@@ -21,6 +21,7 @@ export const DEFAULT_DJS = [
   { source: "nts", slug: "shanticeleste", name: "Shanti Celeste" },
   { source: "mixcloud", slug: "lukeuna", name: "Luke Una" },
   { source: "trackid", slug: "breakfast", name: "Charlie Bones" }, // Do!! You!!!'s breakfast show
+  { source: "pasted", slug: "bear-winder", name: "Bear Winder" }, // her sets on MixesDB, and the records she posts (postedlists.js)
 ];
 
 /**
@@ -286,7 +287,7 @@ function unbroken(title) {
 
 /** One line of a pasted tracklist as {artist, title}, or null when it isn't a track. */
 function trackLine(raw) {
-  let line = raw.replace(EMOJI, " ").replace(/\s+/g, " ").replace(PLAYED_ON, "").trim();
+  let line = raw.replace(EMOJI, " ").replace(/\s+/g, " ").replace(PLAYED_ON, "").replace(/(\s+@[\w.]+)+\s*$/, "").trim(); // a credit at the end: "… [1999] @djdannyfoster"
   if (!line || /https?:\/\/|www\.|^#|@\w|:$/i.test(line) || line.length > 150) return null;
   for (let before = ""; before !== line;) { // strip bullets, numbers and times, in any order
     before = line;
@@ -691,7 +692,9 @@ export function sameShow(a, b) {
 async function withExtras(dj, data, mx, tube, fans) {
   const pasted = await pastedShows(dj);
   const named = [...(data?.shows || []), ...pasted].filter((x) => x.tracks.length);
-  const posted = postedShows(dj).filter((x) => !named.some((show) => sameShow(x, show))); // what you pasted, or their station's own, comes first
+  const own = postedShows(dj);
+  const running = own.filter((x) => x.running); // records they post one by one: not a show, so never the same as one
+  const posted = own.filter((x) => !x.running && !named.some((show) => sameShow(x, show))); // what you pasted, or their station's own, comes first
   const theirs = [...(data?.shows || []), ...posted, ...pasted.filter((x) => x.id.startsWith("mix:"))];
   const sets = (mx?.shows || []).filter((x) => !theirs.some((show) => sameShow(x, show)));
   const videos = [];
@@ -702,9 +705,9 @@ async function withExtras(dj, data, mx, tube, fans) {
   const trusted = trustPicks(fans?.shows || [], listed, sameShow); // playlists that miss the real ones are left out
   const picks = ownTracklists(data) ? [] // their station posts tracklists (NTS): fans' picks would only be a guess at less
     : trusted.shows.filter((x) => !listed.some((show) => sameShow(x, show))); // a real tracklist beats fans' picks
-  if (!pasted.length && !posted.length && !mx && !tube && !fans) return data;
+  if (!pasted.length && !posted.length && !running.length && !mx && !tube && !fans) return data;
   return {
-    at: 0, ...data, shows: [...(data?.shows || []), ...posted, ...sets, ...videos, ...picks, ...pasted],
+    at: 0, ...data, shows: [...(data?.shows || []), ...posted, ...running, ...sets, ...videos, ...picks, ...pasted],
     mixesdb: mx ? mx.category || "" : undefined, youtube: tube ? tube.error || "read" : undefined,
     fans: fans ? { lists: fans.lists || [], ...(trusted.left.length ? { left: trusted.left } : {}), ...(fans.error ? { error: fans.error } : {}) } : undefined,
   };

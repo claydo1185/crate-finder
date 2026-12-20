@@ -330,6 +330,10 @@ export function createDjView(app) {
 
   function facts(s) {
     const here = new Set(s.tracks.map(songKey).filter((k) => inShops(songs.get(k)).length)).size;
+    if (s.running) { // records they post one at a time
+      return html`${station.key === ALL ? html`<b>${s.djName}</b> · ` : ""}Latest ${day(s.date)} · ${plural(new Set(s.tracks.map(songKey)).size, "record")}${
+        here ? html` · <b class="lit">${here} in your shops</b>` : ""}<br><span class="fan-note">The records they've posted on ${s.link?.label || "their page"}, newest first.</span>`;
+    }
     return html`${station.key === ALL ? html`<b>${s.djName}</b> · ` : ""}${day(s.date, true)} · ${plural(new Set(s.tracks.map(songKey)).size, "track")}${
       here ? html` · <b class="lit">${here} in your shops</b>` : ""}${s.genres.length ? html`<br>${s.genres.join(" / ")}` : ""}${
       s.fans ? html`<br><span class="fan-note">Songs fans added to their Spotify playlists after it, so only some of the show: ${
@@ -377,7 +381,8 @@ export function createDjView(app) {
   /** A track. inShow: the show it's listed under, if it is; its other shows are then "also". */
   function row(song, inShow = null) {
     const whole = song.all || song;
-    const into = inShow && whole.plays.find((p) => p.show === inShow)?.at;
+    const here = inShow && whole.plays.find((p) => p.show === inShow);
+    const into = here?.at;
     const at = clock(into);
     const others = whole.plays.filter((p) => p.show !== inShow);
     const only = inShow?.djName || (station.key === ALL ? "" : station.name);
@@ -385,7 +390,8 @@ export function createDjView(app) {
       <button class="cover" type="button" data-play="${playKey(song)}" aria-label="Play a preview of ${song.title}">
         <span class="ph"></span><span class="pi" aria-hidden="true">▶</span></button>
       <div class="what"><b class="t">${song.title}</b><span class="a">${song.artist}</span>
-        <div class="m">${!at ? "" : !inShow.video ? html`<span>${at}</span>`
+        <div class="m">${here?.added ? html`<a href="${safeUrl(here.post)}" target="_blank" rel="noopener" aria-label="Their post of it, ${day(here.added)}">Posted ${day(here.added)} ↗</a>`
+          : !at ? "" : !inShow.video ? html`<span>${at}</span>`
           : html`<button class="when" type="button" data-set="${inShow.key}" data-into="${into}" aria-label="Play the set from ${song.title}, ${at} in">▶ ${at}</button>`}${others.length ? html`${inShow ? html`<span>Also</span>` : ""}${
           !inShow && others.length > 1 ? html`<b class="times">Played ${others.length} times</b>` : ""}${from(song, others, only, !inShow)}` : ""}</div></div>
       <div class="ways"><button class="add" type="button" data-act="add" hidden></button>
