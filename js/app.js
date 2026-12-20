@@ -24,6 +24,7 @@ import { unnamed, aboutMinutes } from "./skim.js";
 import { createDjView } from "./djview.js";
 import * as skimmer from "./skimplayer.js";
 import { createAdder } from "./playlists.js";
+import { createWanter } from "./wantlist.js";
 import { createScanView, SCAN_ICON } from "./scanview.js";
 import { fingerprint, wantsKey, tracksKey, groupCopies, breather, countStock } from "./shopcount.js";
 
@@ -4282,6 +4283,18 @@ function showStock(song, found, target) {
 /** "+" on a song: into one of your Spotify playlists (playlists.js). */
 const adder = createAdder({ html, render, raw: (s) => new Html(s), safeUrl, plural, toast, modal: $("#modal"), refresh: () => getIndex(), hush: () => { $("#toast").hidden = true; } });
 
+/** Your Discogs name, asked of Discogs the first time. */
+async function myDiscogs() {
+  if (!discogsUser) {
+    discogsUser = (await dg.identity()).username;
+    prefs.set("discogsUser", discogsUser);
+  }
+  return discogsUser;
+}
+
+/** The heart on a DJ's track: its record onto your Discogs wantlist (wantlist.js). */
+const wanter = createWanter({ html, render, raw: (s) => new Html(s), safeUrl, toast, modal: $("#modal"), discogsUser: myDiscogs, hush: () => { $("#toast").hidden = true; } });
+
 const djsSaved = () => {
   if (route.name === "djs") djView.open(route.arg);
   if (route.name === "settings") drawDjs($("#view-settings"));
@@ -4290,7 +4303,7 @@ skimmer.init({ toast, setPlaying, stopOthers: stopPlaying, saved: djsSaved });
 ryserWatch.init({ toast, saved: djsSaved });
 
 const djView = createDjView({
-  adder,
+  adder, wanter,
   el: $("#view-djs"), html, render, raw: (s) => new Html(s), safeUrl, plural, price, toast, busy, setPlaying, stopPlaying, tapCover, tapVideo,
   playOnSpotify, spotifyLink, spotifyTrouble, videoFor, moreVideos, pocketTip, showStock, finds: djFinds, nowPlaying: () => nowPlaying,
 });
@@ -4299,13 +4312,7 @@ const djView = createDjView({
 const scanView = createScanView({
   el: $("#view-scan"), html, render, raw: (s) => new Html(s), safeUrl, price, plural, toast, tapCover, stopPlaying, dealText, marketLinks,
   nowPlaying: () => nowPlaying, getIndex: () => getIndex(), getDjIndex, followsDjs: () => djs.list().length > 0, flipTarget: () => flipTarget(),
-  discogsUser: async () => {
-    if (!discogsUser) {
-      discogsUser = (await dg.identity()).username;
-      prefs.set("discogsUser", discogsUser);
-    }
-    return discogsUser;
-  },
+  discogsUser: myDiscogs,
 });
 for (const a of document.querySelectorAll(".scan-go")) a.insertAdjacentHTML("afterbegin", SCAN_ICON);
 

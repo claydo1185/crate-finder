@@ -144,7 +144,8 @@ if (typeof document !== "undefined") {
 }
 const interrupted = (since) => document.hidden || hiddenAt >= since;
 
-export async function request(path, params = {}, { signal, priority = false } = {}) {
+/** method: "PUT" or "DELETE" to change your own lists (your wantlist); Discogs says nothing back to a DELETE (null). */
+export async function request(path, params = {}, { signal, priority = false, method = "GET" } = {}) {
   const token = getToken();
   if (!token) throw new DiscogsError("Add your Discogs token in Settings first.", 401);
   const url = new URL(API + path);
@@ -160,7 +161,7 @@ export async function request(path, params = {}, { signal, priority = false } = 
       // Retries jump the queue so a shop's pages finish in order.
       res = await limiter.run(() => {
         startedAt = Date.now();
-        return fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" });
+        return fetch(url, { method, signal, cache: "no-store", referrerPolicy: "no-referrer" });
       }, { signal, priority: attempt > 0 || priority });
     } catch (err) {
       if (err.name === "AbortError") throw err;
@@ -186,6 +187,7 @@ export async function request(path, params = {}, { signal, priority = false } = 
       if (res.status === 401) message = "Discogs didn't accept your token. Check it in Settings.";
       throw new DiscogsError(message || `Discogs error ${res.status}`, res.status);
     }
+    if (res.status === 204) return null;
     return res.json();
   }
 }
@@ -814,6 +816,45 @@ async function readList(username, name, path, field, { signal, fresh: now = fals
 /** The currency your Discogs account shows prices in, e.g. "GBP", or "". */
 export async function homeCurrency(username, opts) {
   return (await request(`/users/${encodeURIComponent(username)}`, {}, { priority: true, ...opts })).curr_abbr || "";
+}
+
+/** Your wantlist as it was last read (or changed here), however old, without asking Discogs; null if it never was. */
+export async function savedWantlist(username) {
+  return username ? idb.get(`wants:${username.toLowerCase()}`).catch(() => null) : null;
+}
+
+/** Change the saved wantlist the way Discogs' has just changed, so it needn't be read again (its "at" stays). */
+async function changeSaved(username, change) {
+  const key = `wants:${username.toLowerCase()}`;
+  const saved = await idb.get(key).catch(() => null);
+  if (saved) await idb.set(key, { ...saved, wants: change(saved.wants || []) }).catch(() => {});
+}
+
+/** Put a release on your wantlist. Returns it as wantlist() has it. One request. */
+export async function addWant(username, releaseId) {
+  const body = await request(`/users/${encodeURIComponent(username)}/wants/${encodeURIComponent(releaseId)}`, {}, { method: "PUT", priority: true });
+  const want = compactWant({ ...body, date_added: body?.date_added || new Date().toISOString() });
+  await changeSaved(username, (wants) => [...wants.filter((w) => Number(w.id) !== Number(releaseId)), want]);
+  return want;
+}
+
+/** Take a release off your wantlist. One request. */
+export async function removeWant(username, releaseId) {
+  await request(`/users/${encodeURIComponent(username)}/wants/${encodeURIComponent(releaseId)}`, {}, { method: "DELETE", priority: true });
+  await changeSaved(username, (wants) => wants.filter((w) => Number(w.id) !== Number(releaseId)));
+}
+
+/**
+ * Releases with a song on them, as search results (resultOf: with whether each is on your wantlist), in
+ * Discogs' order, at most 20. One request, or two when Discogs has none by that artist with a track of
+ * that name. Versions ("(Remix)") are left out of what's asked.
+ */
+export async function pressingsWith({ song, artist }, opts = {}) {
+  const track = song.replace(/\s*[([][^)\]]*[)\]]/g, "").trim() || song;
+  const look = async (params) => (await request("/database/search", { type: "release", per_page: 20, ...params }, { priority: true, ...opts })).results || [];
+  let found = await look({ artist, track });
+  if (!found.length) found = await look({ q: `${artist} ${track}` });
+  return found.map(resultOf);
 }
 
 /** Read the wantlist and collection again next time they're asked for. */

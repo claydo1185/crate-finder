@@ -94,6 +94,7 @@ export function createDjView(app) {
     readShows();
     lookInShops();
     app.adder.load();
+    app.wanter.load();
   }
 
   /** Read what's new from every DJ, drawing it as it comes. */
@@ -394,7 +395,7 @@ export function createDjView(app) {
           : !at ? "" : !inShow.video ? html`<span>${at}</span>`
           : html`<button class="when" type="button" data-set="${inShow.key}" data-into="${into}" aria-label="Play the set from ${song.title}, ${at} in">▶ ${at}</button>`}${others.length ? html`${inShow ? html`<span>Also</span>` : ""}${
           !inShow && others.length > 1 ? html`<b class="times">Played ${others.length} times</b>` : ""}${from(song, others, only, !inShow)}` : ""}</div></div>
-      <div class="ways"><button class="add" type="button" data-act="add" hidden></button>
+      <div class="ways"><button class="want" type="button" data-act="want" hidden></button><button class="add" type="button" data-act="add" hidden></button>
         <a class="sp" target="_blank" rel="noopener" data-sp></a></div>
     </li>`;
   }
@@ -434,6 +435,18 @@ export function createDjView(app) {
         render(plus, raw(app.adder.icon(has)));
       }
       plus.setAttribute("aria-label", has ? `${song.title} is in your playlists` : `Add ${song.title} to ${to || "a playlist"}`);
+    }
+    const heart = rowEl.querySelector(".want");
+    heart.hidden = !app.wanter.ready();
+    if (!heart.hidden) {
+      const now = app.wanter.state(wantable(song));
+      if (heart.dataset.want !== now) {
+        if (heart.dataset.want === "busy" && now === "in") heart.classList.add("done"); // it's just gone on
+        heart.dataset.want = now;
+        if (!heart.firstChild) render(heart, raw(app.wanter.icon()));
+      }
+      heart.setAttribute("aria-label", now === "in" ? `${song.title} is on your Discogs wantlist` : now === "busy" ? `Looking for ${song.title} on Discogs`
+        : `Add ${song.title} to your Discogs wantlist`);
     }
     const here = inShops(song);
     let tag = rowEl.querySelector(".stock");
@@ -650,6 +663,10 @@ export function createDjView(app) {
     return { id: hit.id, name: hit.name, artists: credits(song.artist), title: song.title, artist: song.artist };
   }
   app.adder.onChange(() => { for (const r of el.querySelectorAll("[data-song]")) decorate(r); });
+
+  /** A song as the heart (your Discogs wantlist) takes it. */
+  const wantable = (song) => ({ key: song.key, title: song.title, artist: song.artist, album: song.album || "" });
+  app.wanter.onChange(() => { for (const r of el.querySelectorAll("[data-song]")) decorate(r); });
 
   const canPlayShows = () => sp.isSignedIn() && sp.canPlay() && !prefs.get("spotifyNoPremium");
 
@@ -973,6 +990,7 @@ export function createDjView(app) {
     const song = songs.get(hit("[data-song]")?.dataset.song);
     if (!song) return;
     if (act === "add") return void (found.get(song.key) && app.adder.tap(addable(song)));
+    if (act === "want") return void app.wanter.tap(wantable(song));
     if (act === "stock") return void app.showStock(song, inShops(song), target(song));
     if (hit("[data-play]")) return void app.tapCover(playKey(song), target(song));
     const a = hit("[data-sp]");

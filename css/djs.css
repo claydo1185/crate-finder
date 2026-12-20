@@ -396,6 +396,30 @@
 .add.done svg { animation: added 0.34s cubic-bezier(0.2, 1.6, 0.4, 1); }
 @keyframes added { from { transform: scale(0.3) rotate(-18deg); } }
 .add:active svg { transform: scale(0.85); }
+/* The heart: onto your Discogs wantlist. Outlined, full once the record's on it; it beats while Discogs is asked. */
+.want {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 46px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+.want + .add { width: 40px; margin-left: -4px; }
+.want svg { position: relative; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linejoin: round; }
+.want::before { content: ""; position: absolute; inset: 6px 3px; background: transparent; transition: background-color 0.2s; }
+.trk.on .want[data-want="add"] { color: var(--signal-ink); }
+.trk.on .want[data-want="add"]::before { background: var(--signal); }
+.want[data-want="in"] { color: var(--hot); }
+.want[data-want="in"] svg { fill: currentColor; }
+.want[data-want="busy"] svg { animation: beat 0.7s ease-in-out infinite; }
+@keyframes beat { 50% { transform: scale(0.78); } }
+.want.done svg { animation: added 0.34s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.want:active svg { transform: scale(0.85); }
 /* The way to the song: lit green once it's found on Spotify, outlined while it's only a search. */
 .sp {
   display: grid;
@@ -455,6 +479,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .static { display: none; }
-  .slot.turning .disc::after, .show-head, .show .tracks, .trk .cover img, .trk.found, .add.done svg { animation: none; }
+  .slot.turning .disc::after, .show-head, .show .tracks, .trk .cover img, .trk.found, .add.done svg, .want.done svg, .want[data-want="busy"] svg { animation: none; }
   .trk.found { background: var(--signal); color: var(--signal-ink); }
 }
