@@ -13,6 +13,7 @@ import { prefs, idb } from "./store.js";
 import { artistParts, normalize } from "./match.js";
 import * as yt from "./ytsearch.js";
 import { fanShows, trustPicks } from "./fanlists.js";
+import { postedShows } from "./postedlists.js";
 
 /** Followed until you change the list in Settings. */
 export const DEFAULT_DJS = [
@@ -678,7 +679,8 @@ export function sameShow(a, b) {
 }
 
 /**
- * A DJ's shows with their MixesDB and YouTube sets and what you pasted added. A set that's one of their shows
+ * A DJ's shows with their MixesDB and YouTube sets, the tracklists they posted (postedlists.js) and what you
+ * pasted added. A set that's one of their shows
  * (or a mix you added by its link) is left out: MixesDB lists NTS shows too. A video's date is when it was
  * put up, so only its tracks say whether it's one of the others. mixesdb says what MixesDB had: their
  * category's name, "" when it has none, missing when it hasn't been checked yet. youtube says whether YouTube
@@ -688,7 +690,9 @@ export function sameShow(a, b) {
  */
 async function withExtras(dj, data, mx, tube, fans) {
   const pasted = await pastedShows(dj);
-  const theirs = [...(data?.shows || []), ...pasted.filter((x) => x.id.startsWith("mix:"))];
+  const named = [...(data?.shows || []), ...pasted].filter((x) => x.tracks.length);
+  const posted = postedShows(dj).filter((x) => !named.some((show) => sameShow(x, show))); // what you pasted, or their station's own, comes first
+  const theirs = [...(data?.shows || []), ...posted, ...pasted.filter((x) => x.id.startsWith("mix:"))];
   const sets = (mx?.shows || []).filter((x) => !theirs.some((show) => sameShow(x, show)));
   const videos = [];
   for (const x of tube?.shows || []) {
@@ -698,9 +702,9 @@ async function withExtras(dj, data, mx, tube, fans) {
   const trusted = trustPicks(fans?.shows || [], listed, sameShow); // playlists that miss the real ones are left out
   const picks = ownTracklists(data) ? [] // their station posts tracklists (NTS): fans' picks would only be a guess at less
     : trusted.shows.filter((x) => !listed.some((show) => sameShow(x, show))); // a real tracklist beats fans' picks
-  if (!pasted.length && !mx && !tube && !fans) return data;
+  if (!pasted.length && !posted.length && !mx && !tube && !fans) return data;
   return {
-    at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...videos, ...picks, ...pasted],
+    at: 0, ...data, shows: [...(data?.shows || []), ...posted, ...sets, ...videos, ...picks, ...pasted],
     mixesdb: mx ? mx.category || "" : undefined, youtube: tube ? tube.error || "read" : undefined,
     fans: fans ? { lists: fans.lists || [], ...(trusted.left.length ? { left: trusted.left } : {}), ...(fans.error ? { error: fans.error } : {}) } : undefined,
   };

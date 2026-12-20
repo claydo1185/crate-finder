@@ -12,6 +12,7 @@ export function showLink(dj, show) {
     const site = /(mixcloud|soundcloud|youtube|nts|mixesdb)\.(?:com|live)/.exec(href)?.[1];
     return { href, label: { mixcloud: "Mixcloud", soundcloud: "SoundCloud", youtube: "YouTube", nts: "NTS", mixesdb: "MixesDB" }[site] || "The mix" };
   }
+  if (show.posted) return { href: show.url, label: show.posted }; // the post they typed it up in
   if (show.pasted) return null;
   if (show.mixesdb) return { href: `https://www.mixesdb.com/w/index.php?curid=${show.id.replace("mixesdb:", "")}`, label: "MixesDB" };
   if (show.youtube) return { href: `https://www.youtube.com/watch?v=${show.id.replace("youtube:", "")}`, label: "YouTube" };
@@ -37,7 +38,7 @@ export function showsOf(pairs) {
       out.push({
         key: `${djKey(dj)}/${show.id}`, dj: djKey(dj), djName: dj.name, name: show.name || "Untitled show", date: show.date,
         art: show.art || "", genres: show.genres || [], link: showLink(dj, show),
-        source: show.mixesdb ? "mixesdb" : show.youtube ? "youtube" : show.fans ? "fans" : show.pasted ? "pasted" : dj.source,
+        source: show.mixesdb ? "mixesdb" : show.youtube ? "youtube" : show.fans ? "fans" : show.posted ? "posted" : show.pasted ? "pasted" : dj.source,
         video: /^(?:mix:)?youtube:([\w-]{11})$/.exec(show.id)?.[1] || "", fans: show.fans || null, tracks,
       });
     }

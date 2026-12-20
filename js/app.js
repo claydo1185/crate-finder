@@ -658,7 +658,8 @@ function djStatus(dj, data) {
   const where = djs.SOURCE_NAMES[dj.source] || dj.source;
   if (!data) return "Reading their shows…";
   const shows = data.shows || [];
-  const theirs = shows.filter((s) => !s.pasted && !s.mixesdb && !s.youtube && !s.fans);
+  const theirs = shows.filter((s) => !s.pasted && !s.posted && !s.mixesdb && !s.youtube && !s.fans);
+  const posted = shows.filter((s) => s.posted);
   const read = theirs.filter((s) => s.tracks.length);
   const mixes = shows.filter((s) => s.mixesdb && s.tracks.length);
   const videos = shows.filter((s) => s.youtube);
@@ -672,6 +673,9 @@ function djStatus(dj, data) {
   } else if (dj.source !== "pasted") {
     parts.push(data.error ? `Couldn't read it: ${data.error}`
       : theirs.length ? `No tracklists posted on ${where}` : `No shows on ${where} yet`);
+  }
+  if (posted.length) {
+    parts.push(`Their ${posted[0].posted}: ${plural(count(posted), "track")} from ${plural(posted.length, "tracklist")}, latest ${shortDate(Math.max(...posted.map((s) => s.date)))}`);
   }
   if (mixes.length) {
     parts.push(`MixesDB: ${plural(count(mixes), "track")} from ${plural(mixes.length, "set")}, latest ${shortDate(Math.max(...mixes.map((s) => s.date)))}`);
