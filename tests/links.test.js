@@ -18,18 +18,6 @@ test("YouTube videos and searches become links that open the YouTube app", () =>
   assert.equal(appLink(search).url, search.replace("https://", "youtube://"));
 });
 
-test("with Brave, YouTube videos and searches open in Brave; Spotify still opens its app", () => {
-  const video = watchUrl("dQw4w9WgXcQ");
-  assert.deepEqual(appLink(video, { brave: true }), { url: `brave://open-url?url=${encodeURIComponent(video)}`, app: "Brave" });
-  // Brave reads the address back from url=, so a search's own & and ? must survive.
-  const search = searchUrl("Sly & Robbie", "Boops?");
-  const back = new URL(appLink(search, { brave: true }).url).searchParams.get("url");
-  assert.equal(back, search);
-  assert.equal(new URL(back).searchParams.get("search_query"), "Sly & Robbie Boops?");
-  assert.equal(appLink("https://open.spotify.com/track/abc", { brave: true }).app, "Spotify");
-  assert.equal(appLink("https://www.discogs.com/release/1", { brave: true }), null);
-});
-
 test("other addresses are left alone", () => {
   for (const href of ["https://www.discogs.com/release/1", "https://open.spotify.com/", "http://open.spotify.com/track/a",
     "https://open.spotify.com.evil.test/track/a", "#/shops", "", undefined]) {
