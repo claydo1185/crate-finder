@@ -89,7 +89,7 @@ The Kay Gees - Latican Funk (Lukeuna Re-Edit)
 N. Astaria - Telmo San`,
       },
       {
-        date: "2026-08-12", // his sheet is headed 8th July, but the post (with a screenshot of "Luke Una // 12-08-26") is this show's
+        date: "2026-08-12", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/f/0/6/2/efd8-dd00-480f-807b-49ac7d6fcfb3", // his sheet is headed 8th July, but the post (with a screenshot of "Luke Una // 12-08-26") is this show's
         post: "https://www.instagram.com/p/DcDUd_xiBQc/", // handwritten: a Ron Trent promo, a Moby cover on 7", and two lines too hard to read, are left out
         lines: `Yasuko Agawa - L.A. Night (Ambient Mix)
 David Crosby - Orleans
@@ -120,7 +120,7 @@ Stevie Wonder - Race Babbling
 Ben Tankard - Eden (Una Edit)`,
       },
       {
-        date: "2026-07-08",
+        date: "2026-07-08", art: "https://thumbnailer.mixcloud.com/unsafe/640x640/extaudio/5/0/b/e/b9b0-c3a6-4cfd-bee5-96480769e662", // the cover of Worldwide FM's upload of it
         post: "https://www.instagram.com/p/DbfUaVLCAGw/", // handwritten, 3 hours: two lines with no title read (Alex Attias feat. Georgia Anne Muldrow, Chicken Lips) are left out
         lines: `Al Green - Simply Beautiful
 Abdullah Ibrahim - Haji
