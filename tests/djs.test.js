@@ -246,6 +246,10 @@ test("a pasted tracklist's show date, day first", () => {
   assert.equal(tracklistDate("31.02.26", now), null); // no such day
   assert.equal(tracklistDate("12.12.19", now), null); // years back: something else
   assert.equal(tracklistDate("Kerri Chandler - Rain", now), null);
+  assert.equal(tracklistDate("WWFM luke una With love\n9th December 2026 - 3 Hours", now), Date.UTC(2026, 11, 9, 12)); // his December sheet
+  assert.equal(tracklistDate("Live on November 11, 2026", now), Date.UTC(2026, 10, 11, 12));
+  assert.equal(tracklistDate("1st of Sept 2026", now), Date.UTC(2026, 8, 1, 12));
+  assert.equal(tracklistDate("Mayday 3 2026", now), null); // not a month
 });
 
 test("MixesDB: a DJ's category, by link or name", () => {

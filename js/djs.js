@@ -12,7 +12,7 @@
 import { prefs, idb } from "./store.js";
 import { artistParts, normalize } from "./match.js";
 import * as yt from "./ytsearch.js";
-import { fanShows } from "./fanlists.js";
+import { fanShows, trustPicks } from "./fanlists.js";
 
 /** Followed until you change the list in Settings. */
 export const DEFAULT_DJS = [
@@ -332,16 +332,23 @@ export function parseTracklist(text) {
   return out;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
 /**
- * The show's date in a pasted tracklist, if it gives one: "WWFM 11.11.26", "11/11/2026" or "2026-11-11"
- * (day first, as in the UK). Noon that day (UTC) in ms, or null; a date more than a year back or in the
- * future doesn't count. Pure.
+ * The show's date in a pasted tracklist, if it gives one: "WWFM 11.11.26", "11/11/2026", "2026-11-11"
+ * (day first, as in the UK), "9th December 2026" or "December 9, 2026". Noon that day (UTC) in ms, or null; a
+ * date more than a year back or in the future doesn't count. Pure.
  */
 export function tracklistDate(text, now = Date.now()) {
   const s = String(text || "");
   const iso = /\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/.exec(s);
   const uk = /\b(\d{1,2})[./](\d{1,2})[./](20\d{2}|\d{2})\b/.exec(s);
-  const [y, m, d] = iso ? [+iso[1], +iso[2], +iso[3]] : uk ? [+uk[3] < 100 ? 2000 + +uk[3] : +uk[3], +uk[2], +uk[1]] : [];
+  const month = (w) => MONTHS.indexOf(w.slice(0, 3).toLowerCase()) + 1;
+  const MON = "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\\.?";
+  const dayFirst = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON},?\\s+(20\\d{2})\\b`, "i").exec(s);
+  const monthFirst = new RegExp(`\\b${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(20\\d{2})\\b`, "i").exec(s);
+  const [y, m, d] = iso ? [+iso[1], +iso[2], +iso[3]] : uk ? [+uk[3] < 100 ? 2000 + +uk[3] : +uk[3], +uk[2], +uk[1]]
+    : dayFirst ? [+dayFirst[3], month(dayFirst[2]), +dayFirst[1]] : monthFirst ? [+monthFirst[3], month(monthFirst[1]), +monthFirst[2]] : [];
   if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
   const at = Date.UTC(y, m - 1, d, 12);
   if (new Date(at).getUTCDate() !== d || at > now + 864e5 || at < now - 366 * 864e5) return null;
@@ -688,13 +695,14 @@ async function withExtras(dj, data, mx, tube, fans) {
     if (![...theirs, ...sets, ...videos].some((show) => show.id === `mix:${x.id}` || sameTracks(x, show))) videos.push(x);
   }
   const listed = [...theirs, ...sets, ...videos, ...pasted].filter((show) => show.tracks.length);
+  const trusted = trustPicks(fans?.shows || [], listed, sameShow); // playlists that miss the real ones are left out
   const picks = ownTracklists(data) ? [] // their station posts tracklists (NTS): fans' picks would only be a guess at less
-    : (fans?.shows || []).filter((x) => !listed.some((show) => sameShow(x, show))); // a real tracklist beats fans' picks
+    : trusted.shows.filter((x) => !listed.some((show) => sameShow(x, show))); // a real tracklist beats fans' picks
   if (!pasted.length && !mx && !tube && !fans) return data;
   return {
     at: 0, ...data, shows: [...(data?.shows || []), ...sets, ...videos, ...picks, ...pasted],
     mixesdb: mx ? mx.category || "" : undefined, youtube: tube ? tube.error || "read" : undefined,
-    fans: fans ? { lists: fans.lists || [], ...(fans.error ? { error: fans.error } : {}) } : undefined,
+    fans: fans ? { lists: fans.lists || [], ...(trusted.left.length ? { left: trusted.left } : {}), ...(fans.error ? { error: fans.error } : {}) } : undefined,
   };
 }
 
