@@ -275,25 +275,55 @@ let route = { name: "map", arg: "" };
 
 const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
+/** Crate Finder is open in the Brave browser (Brave tells pages so, on iPhones too). */
+const inBrave = () => typeof navigator.brave?.isBrave === "function";
+
+/**
+ * YouTube opens in Brave rather than YouTube's app, unless Brave turned out not to be on this phone or
+ * it was switched off in Settings. A web page can't see which apps a phone has, so the first tap tries.
+ */
+const braveForYoutube = () => prefs.get("braveYoutube") !== false;
+
+/** Where a tap on a link goes on an iPhone: an app link (see links.js), or null to open the page. */
+function outLink(href) {
+  if (!isIos()) return null;
+  const to = appLink(href, { brave: braveForYoutube() });
+  return to?.app === "Brave" && inBrave() ? null : to; // already in Brave: a new tab
+}
+
 /**
  * Open a web address outside Crate Finder. Call straight from the tap. On an iPhone, Spotify and
  * YouTube open in their apps directly, so you don't come back to a blank screen (see links.js).
+ * YouTube goes to Brave when it's on the phone: no ads, and it carries on with the phone locked.
  */
 function openOut(href) {
-  const to = isIos() && appLink(href);
+  const to = outLink(href);
   if (!to) {
     window.open(href, "_blank", "noopener");
     return;
   }
   // Still here after a moment: the app may not be on this phone, so offer the website.
   let told = false;
+  let instead = false; // YouTube's app was opened instead of Brave
   const timer = setTimeout(() => {
     told = true;
-    toast(`${to.app} didn't open?`, 8000, { href, label: "Use the website", web: true });
+    if (to.app === "Brave") { // from now on YouTube's app, until Brave answers or Settings says try again
+      prefs.set("braveYoutube", false);
+      toast("Brave isn't on this phone, so YouTube opens in its own app.", 8000,
+        { act: () => { instead = true; openOut(href); }, label: "Open YouTube" });
+    } else toast(`${to.app} didn't open?`, 8000, { href, label: "Use the website", web: true });
   }, 2500);
-  document.addEventListener("visibilitychange", () => { // it opened
+  document.addEventListener("visibilitychange", () => { // it opened (late: after "Open in Brave?" was answered)
     clearTimeout(timer);
     if (told) $("#toast").hidden = true;
+    if (to.app !== "Brave" || instead) return;
+    prefs.set("braveYoutube", true);
+    if (prefs.get("braveTip")) return;
+    // Back from Brave for the first time: its locked-phone playing is off until you turn it on.
+    document.addEventListener("visibilitychange", () => {
+      prefs.set("braveTip", true);
+      toast("To keep YouTube playing with the phone locked: in Brave, Settings → Media → Enable Background Audio.", 12000);
+    }, { once: true });
   }, { once: true });
   location.href = to.url;
 }
@@ -301,7 +331,7 @@ function openOut(href) {
 // The same for every Spotify and YouTube link on the page.
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.("a[target=_blank]");
-  if (!a || "web" in a.dataset || !isIos() || !appLink(a.href)) return;
+  if (!a || "web" in a.dataset || !outLink(a.href)) return;
   e.preventDefault();
   openOut(a.href);
 });
@@ -481,6 +511,12 @@ async function renderAccounts(el) {
             <input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your YouTube key" aria-label="YouTube key" required>
             <button class="primary" type="submit">Save</button>
           </form>`}
+        ${!isIos() ? "" : inBrave() ? html`<p class="muted small">You're in Brave, so YouTube links open here in a new tab: without YouTube's ads, and with
+            Brave's <b>Settings → Media → Enable Background Audio</b> on, they keep playing with the phone locked.</p>`
+          : html`<label class="brave-pick"><input type="checkbox" data-brave ${braveForYoutube() ? html`checked` : ""}>
+            <span>Open YouTube in Brave, when it's on this phone</span></label>
+          <p class="muted small">Brave is a free browser that blocks YouTube's ads. With its <b>Settings → Media → Enable Background Audio</b>
+            on, YouTube keeps playing with the phone locked. The first YouTube link you tap tries Brave; if it isn't there, YouTube opens in its own app and this unticks.</p>`}
       </section>
       ${spotifyOk ? html`<details class="card-block sp-log">
         <summary>What Spotify said lately</summary>
@@ -602,6 +638,10 @@ function onAccountsClick(e) {
 function onAccountsChange(e) {
   if (e.target.matches?.("[data-photos]")) {
     readTracklistPhotos(e.target);
+    return;
+  }
+  if (e.target.matches?.("[data-brave]")) {
+    prefs.set("braveYoutube", e.target.checked);
     return;
   }
   const id = e.target.dataset?.pl;

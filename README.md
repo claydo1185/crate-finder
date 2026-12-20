@@ -59,6 +59,10 @@ and the DJs work without it. Someone who isn't on the Spotify list is told so, w
      a **Spotify** button: it plays the full song on your Spotify app, which keeps going. For songs that
      aren't on Spotify there's the moon, **pocket mode**: the screen goes black apart from the video and stays
      on, so the song carries on while the phone's put away. Hold the button to go back.
+   - **YouTube links open in Brave** on an iPhone that has it (the free Brave browser): it blocks YouTube's
+     ads and, with Brave's **Settings → Media → Enable Background Audio** on, keeps playing with the phone
+     locked. A web page can't see which apps a phone has, so the first YouTube link tries Brave; without it,
+     YouTube opens in its own app from then on. **Settings → YouTube** has the switch.
    - **Full song on Spotify** (on the record's card): with Spotify Premium, it plays on your Spotify
      app without leaving Crate Finder; tap the cover to pause. Without Premium, or until you reconnect
      Spotify in Settings once, it opens the song in the Spotify app instead. Records that aren't from
@@ -379,7 +383,7 @@ js/mixlink.js         A mix's posted tracklist from its link: its own page, YouT
 js/crate.js           Your DJs' shows and songs, laid out for the DJs tab (tested)
 js/djview.js          The DJs tab: the dial, the crate, a show's tracks, songs on Spotify
 css/djs.css           Its styles
-js/links.js           Spotify and YouTube links that open their apps directly on iPhones (pure, tested)
+js/links.js           Spotify and YouTube links that open their apps (or Brave) directly on iPhones (pure, tested)
 js/djs.js             DJs you follow: shows' tracklists from NTS, Mixcloud and Do!! You!!!'s track ID log, and sets on MixesDB and YouTube, as playlist-like tracks (tested)
 deezer.html           sandboxed frame that runs Deezer's search (JSONP) for preview.js
 js/ytsearch.js        finding a song's video, and a DJ's sets with what's written under them, on YouTube, with your own key

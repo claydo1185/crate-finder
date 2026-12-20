@@ -239,6 +239,10 @@ input:focus-visible, button:focus-visible, a:focus-visible, select:focus-visible
 .howto { margin: 6px 0 4px; padding-left: 22px; }
 .howto li { margin-bottom: 4px; }
 .howto li::marker { font-family: var(--mono); font-size: 0.8em; color: var(--muted); }
+.brave-pick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); cursor: pointer; }
+.brave-pick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--ink); }
+@media (prefers-color-scheme: dark) { .brave-pick input { accent-color: var(--signal); } }
+.brave-pick + .muted { margin-top: 2px; }
 .playlists { list-style: none; margin: 6px 0; padding: 0; max-height: 46vh; overflow-y: auto; border-top: 1px solid var(--line); }
 .playlists label {
   display: grid;
