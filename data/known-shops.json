@@ -781,6 +781,16 @@
    "wants": 12
   },
   {
+   "key": "discogs:decks.de",
+   "name": "decks.de",
+   "website": "https://www.decks.de",
+   "address": "Parchim, Germany",
+   "discogs": [
+    "decks.de"
+   ],
+   "how": "online only: a Discogs seller you asked for (December 2026)"
+  },
+  {
    "key": "discogs:mrvinylbaltimore",
    "name": "MrVinylBaltimore",
    "website": "",
