@@ -7,7 +7,7 @@
 // each with the day it went up, its link and the records it names.
 //
 // Adding one: a new entry in POSTED, newest first, with the show's date as the station gives it (London
-// day), the cover of the station's upload of it for its sleeve (art: for Worldwide FM, the 640x640 picture
+// day; it's named as the station names its upload, "Luke Una // DD-MM-YY"), the cover of the station's upload of it for its sleeve (art: for Worldwide FM, the 640x640 picture
 // of its Mixcloud upload "Luke Una // DD-MM-YY", from api.mixcloud.com/search/?q=luke%20una&type=cloudcast),
 // the post's link and its lines as the DJ wrote them, one "Artist - Title" a line (the usual way
 // round where they wrote the title first, and names spelt as on the record, so they're found). Lines struck out in the post, and ones naming no record ("an
@@ -324,6 +324,9 @@ function tracksOf(lines) {
 
 const noon = (day) => Date.parse(`${day}T12:00:00Z`);
 
+/** A show's name as its station gives its upload: "Luke Una // 12-08-26". */
+const showName = (dj, day) => `${dj} // ${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(2, 4)}`;
+
 /**
  * The tracklists a DJ posted, as shows: [{id, date, name, url, posted, tracks}], newest first, or [] for a
  * DJ with none here. The DJ is known by name, however they're followed (Mixcloud, NTS or by name). A running
@@ -343,6 +346,6 @@ export function postedShows(dj) {
   }
   return entry.shows.map((s) => ({
     id: `posted:${s.date}`, date: noon(s.date),
-    name: s.name || `${entry.name}'s tracklist`, url: s.post, posted: entry.by, tracks: tracksOf(s.lines), ...(s.art ? { art: s.art } : {}),
+    name: s.name || showName(entry.name, s.date), url: s.post, posted: entry.by, tracks: tracksOf(s.lines), ...(s.art ? { art: s.art } : {}),
   }));
 }

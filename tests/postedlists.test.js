@@ -10,6 +10,7 @@ test("a DJ's posted tracklists, by their name however they're followed", () => {
   assert.deepEqual(byName.map((s) => s.id), byMixcloud.map((s) => s.id));
   const dec = byMixcloud.find((s) => s.id === "posted:2026-12-09");
   assert.equal(dec.date, Date.UTC(2026, 11, 9, 12));
+  assert.equal(dec.name, "Luke Una // 09-12-26"); // as Worldwide FM names its upload
   assert.equal(dec.posted, "Instagram");
   assert.match(dec.url, /^https:\/\/www\.instagram\.com\/p\/[\w-]+\/$/);
   assert.match(dec.art, /^https:\/\/thumbnailer\.mixcloud\.com\//); // the cover of the station's upload, for its sleeve
