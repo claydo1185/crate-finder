@@ -351,6 +351,17 @@ export async function playlistTracks(p, onProgress = () => {}) {
   const key = `pl:${p.id}`;
   const cached = await idb.get(key);
   if (cached && cached.snapshot === p.snapshot && cached.v === TRACKS_VERSION) return cached.tracks;
+  try {
+    return await readPlaylistTracks(p, key, onProgress);
+  } catch (err) {
+    // Spotify refusing (or busy, or no connection): the songs saved last time, though the playlist
+    // has changed since, beat no songs at all. They're read again the next time Spotify answers.
+    if (err.needsLogin || err.name === "AbortError" || !cached?.tracks) throw err;
+    return cached.tracks;
+  }
+}
+
+async function readPlaylistTracks(p, key, onProgress) {
   const path = (offset) => `/playlists/${p.id}/items?limit=50&offset=${offset}&additional_types=track`;
   const first = await api(path(0));
   const pages = [first];

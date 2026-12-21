@@ -174,13 +174,24 @@ async function readTracks(sel, onProgress) {
   let done = 0;
   onProgress(0, sel.length);
   const queue = [...sel];
+  let refused = null;
+  let missed = 0;
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
     while (queue.length) {
       const p = queue.shift();
-      tracks.push(...(await sp.playlistTracks(p)));
+      try {
+        tracks.push(...(await sp.playlistTracks(p)));
+      } catch (err) {
+        // One playlist Spotify won't give (and with none saved) doesn't stop the others being matched.
+        if (err.needsLogin) throw err;
+        refused ||= err;
+        missed += 1;
+      }
       onProgress(++done, sel.length);
     }
   }));
+  if (refused && missed === sel.length) throw refused; // none at all: say why
+  tracks.missed = missed;
   return tracks;
 }
 
@@ -200,7 +211,8 @@ async function getIndex(onProgress = () => {}) {
   let sel = selectedPlaylists(await freshPlaylists());
   let key = sel.map((p) => `${p.id}:${p.snapshot}`).join(",");
   const recent = Date.now() - emptyRetryAt < EMPTY_RETRY_MS;
-  if (indexCache.key === key && indexCache.index && (indexCache.tracks || recent)) return indexCache;
+  if (indexCache.key === key && indexCache.index && (indexCache.tracks || recent)
+    && !(indexCache.missed && Date.now() - indexCache.at > EMPTY_RETRY_MS)) return indexCache; // ask for missing playlists again after a while
   let tracks = await readTracks(sel, onProgress);
   let refused = null;
   if (!tracks.length && !recent) {
@@ -232,7 +244,8 @@ async function getIndex(onProgress = () => {}) {
     : refused ? "Spotify isn't answering just now, so your playlists came back empty."
       : !sel.length ? "No playlists with songs are ticked in Settings."
         : "Your ticked playlists came back from Spotify with no songs.";
-  indexCache = { key, index: buildIndex(tracks), names: new Map(sel.map((p) => [p.id, p.name])), tracks: tracks.length, empty };
+  indexCache = { key, index: buildIndex(tracks), names: new Map(sel.map((p) => [p.id, p.name])), tracks: tracks.length, empty,
+    missed: tracks.missed || 0, at: Date.now() };
   return indexCache;
 }
 
@@ -1672,9 +1685,12 @@ async function openResults(key, { full = false } = {}) {
       go("#/settings");
       return;
     }
+    r.stage = ""; // nothing is still being read: no spinner under the error
     r.error = err.status === 403
       ? "Discogs won't show this shop's stock to apps (it may be on holiday or private)."
-      : err.message || "Something went wrong.";
+      : err.status === 429 && "retryAfter" in err // Spotify's refusal, while reading your playlists
+        ? "Spotify is asking Crate Finder to slow down, so your playlists couldn't be read. Try again in a few minutes."
+        : err.message || "Something went wrong.";
   }
   if (run !== r) return; // its stock finished after you opened another shop: saved, nothing to show
   r.done = true;
