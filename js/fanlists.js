@@ -213,7 +213,7 @@ async function fanLists(sp, djName) {
   const found = new Map();
   for (const { q, pages } of playlistSearches(djName)) {
     for (let page = 0; page < pages; page += 1) {
-      const body = await sp.api(`/search?type=playlist&limit=10&offset=${page * 10}&q=${encodeURIComponent(q)}`);
+      const body = await sp.api(`/search?type=playlist&limit=10&offset=${page * 10}&q=${encodeURIComponent(q)}`, { background: true });
       for (const p of (body.playlists?.items || []).filter(Boolean)) if (isFanList(p, djName) && !found.has(p.id)) found.set(p.id, p);
       if (!body.playlists?.next) break;
     }
@@ -227,12 +227,9 @@ async function songsIn(sp, p) {
   const saved = await idb.get(k).catch(() => null);
   if (saved && saved.v === CACHE && saved.snapshot === p.snapshot_id) return saved.songs;
   const path = (offset) => `/playlists/${encodeURIComponent(p.id)}/items?limit=50&offset=${offset}&additional_types=track`;
-  const pages = [await sp.api(path(0))];
-  const offsets = [];
-  for (let o = 50; o < (pages[0].total || 0); o += 50) offsets.push(o);
-  await Promise.all(Array.from({ length: 4 }, async () => { // a few at a time
-    while (offsets.length) pages.push(await sp.api(path(offsets.shift())));
-  }));
+  const pages = [await sp.api(path(0), { background: true })];
+  // One page at a time: this runs on its own, for every DJ, and Spotify refuses an app that asks in bursts.
+  for (let o = 50; o < (pages[0].total || 0); o += 50) pages.push(await sp.api(path(o), { background: true }));
   const songs = playlistSongs(pages);
   await idb.set(k, { v: CACHE, snapshot: p.snapshot_id, songs }).catch(() => {});
   return songs;
@@ -243,8 +240,18 @@ async function songsIn(sp, p) {
  * now): {at, shows, lists}, or null when it can't apply (the name's one word, too common to search for). Without
  * Spotify (signed out) or when it can't be read, what was saved comes back.
  */
-export async function fanShows(dj, k, { signal, fresh = false } = {}) {
+export async function fanShows(dj, k, opts = {}) {
   if (!searchName(dj.name)) return null;
+  const turn = fanTurn.then(() => readFanShows(dj, k, opts));
+  fanTurn = turn.catch(() => {});
+  return turn;
+}
+
+// One DJ's fans' playlists read at a time: all of them at once (on every shop you open) was hundreds of
+// Spotify requests in a burst, enough for Spotify to refuse the app for hours.
+let fanTurn = Promise.resolve();
+
+async function readFanShows(dj, k, { signal, fresh = false } = {}) {
   const sp = await import("./spotify.js");
   const saved = await idb.get(k).catch(() => null);
   if (!sp.isSignedIn()) return saved; // what was found before you signed out still counts
@@ -262,7 +269,9 @@ export async function fanShows(dj, k, { signal, fresh = false } = {}) {
     return out;
   } catch (err) {
     if (err.name === "AbortError") throw err;
-    const kept = { shows: [], lists: [], ...saved, at: Date.now() - REFRESH_MS + RETRY_MS, error: err.message };
+    // Asked again in an hour, or once the rest Spotify wanted is over if that's later.
+    const retryAt = Math.max(Date.now() + RETRY_MS, err.status === 429 ? Date.now() + (err.retryAfter || 0) * 1000 : 0);
+    const kept = { shows: [], lists: [], ...saved, at: retryAt - REFRESH_MS, error: err.message };
     await idb.set(k, kept).catch(() => {});
     return kept;
   }

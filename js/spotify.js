@@ -129,8 +129,12 @@ function logSearch(entry) {
 }
 export const recentSearches = () => searchLog.slice();
 
-/** Throws on a refusal (err.status 429, err.retryAfter: seconds to wait); patient is no longer used. */
-export async function api(pathOrUrl, { method = "GET", body, patient = true } = {}) {
+/**
+ * Throws on a refusal (err.status 429, err.retryAfter: seconds to wait); patient is no longer used.
+ * background: nobody tapped for it, so it isn't asked at all while a rest Spotify wanted lasts.
+ */
+export async function api(pathOrUrl, { method = "GET", body, patient = true, background = false } = {}) {
+  if (background) notResting();
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : API + pathOrUrl;
   let renew = false; // a new access token, after Spotify said the last one had run out (401)
   for (let attempt = 0; ; attempt += 1) {
@@ -363,14 +367,14 @@ export async function playlistTracks(p, onProgress = () => {}) {
 
 async function readPlaylistTracks(p, key, onProgress) {
   const path = (offset) => `/playlists/${p.id}/items?limit=50&offset=${offset}&additional_types=track`;
-  const first = await api(path(0));
+  const first = await api(path(0), { background: true });
   const pages = [first];
   const offsets = [];
   for (let o = 50; o < (first.total || 0); o += 50) offsets.push(o);
   let done = 1;
   onProgress(done, offsets.length + 1);
   await pool(offsets, 4, async (o) => {
-    pages.push(await api(path(o)));
+    pages.push(await api(path(o), { background: true }));
     done += 1;
     onProgress(done, offsets.length + 1);
   });
